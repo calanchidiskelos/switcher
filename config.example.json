@@ -1,0 +1,33 @@
+{
+  "mode": "watch",
+  "intervalSeconds": 60,
+  "slots": [
+    {
+      "slot": "twitch-1",
+      "platform": "twitch",
+      "enabled": true,
+      "channels": [],
+      "fallback": "",
+      "points": false,
+      "declineCookies": false
+    },
+    {
+      "slot": "twitch-2",
+      "platform": "twitch",
+      "enabled": true,
+      "channels": [],
+      "fallback": "",
+      "points": false,
+      "declineCookies": false
+    },
+    {
+      "slot": "kick",
+      "platform": "kick",
+      "enabled": true,
+      "channels": [],
+      "fallback": null,
+      "points": false,
+      "declineCookies": false
+    }
+  ]
+}

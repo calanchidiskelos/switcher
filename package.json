@@ -1,0 +1,17 @@
+{
+  "name": "streamturn-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A local dashboard for Twitch and Kick on Ubuntu",
+  "scripts": {
+    "start": "node app.mjs",
+    "test": "node --test ./*.test.mjs ./extras/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.0"
+  }
+}

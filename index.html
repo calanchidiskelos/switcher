@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark"><meta name="referrer" content="no-referrer">
+  <link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/panel.css">
+  <title>StreamTurn · Stream dashboard</title>
+  <script src="/panel.js" type="module"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <div class="brand"><img src="/mark.svg" width="34" height="34" alt="">StreamTurn</div>
+  <nav aria-label="Dashboard">
+    <button data-tab="streams" aria-current="page"><i data-icon="grid"></i>Streams</button>
+    <button data-tab="connections"><i data-icon="link"></i>Connections</button>
+    <button data-tab="activity"><i data-icon="pulse"></i>Activity</button>
+  </nav>
+  <div class="statusline"><span id="server" class="flag">Connecting</span><button id="help" class="icon" title="Setup guide" aria-label="Setup guide"><i data-icon="help"></i></button></div>
+</div></header>
+<main class="wrap">
+  <div id="preview" hidden>Preview mode · Simulated streams only. Settings last until the preview closes.</div>
+  <div id="problem" role="alert" hidden></div>
+  <section id="streams">
+    <div class="heading">
+      <div><h1>Stream dashboard</h1><p id="subtitle">Loading local settings…</p></div>
+      <div class="controls">
+        <fieldset id="mode"><legend class="sr">Stream visibility</legend>
+          <label><input type="radio" name="visibility" value="panel" checked>Panel only</label>
+          <label><input type="radio" name="visibility" value="tabs">Visible tabs</label>
+        </fieldset>
+        <button id="start" class="primary" disabled>Start</button>
+      </div>
+    </div>
+    <div id="intro" class="intro" hidden><div class="mini"><i data-icon="link"></i></div><div><h3>Connect your first service</h3><p>Use your own Twitch or Kick app to find live channels. You can edit your lists now.</p></div><button data-tab="connections">Set up <i data-icon="arrow"></i></button></div>
+    <div id="cards"></div>
+    <div class="grid">
+      <section class="block rewards"><div class="row"><h2><i data-icon="award"></i>Twitch Gaming</h2><a href="https://www.twitch.tv/drops/inventory" rel="noopener noreferrer" target="_blank">Inventory <i data-icon="external"></i></a></div>
+        <div class="reward-body"><div id="ring"><svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="36" pathLength="100"/><circle id="arc" cx="42" cy="42" r="36" pathLength="100" stroke-dasharray="0 100"/></svg><strong id="earned">–</strong></div>
+        <div><h3 id="badges">Watch badges</h3><p id="badge-info">Badge checks run when Twitch Discover is needed.</p><p id="reward"></p></div></div>
+      </section>
+      <section class="block"><div class="row"><h2><i data-icon="chip"></i>System resources</h2><small id="sample">Hourly</small></div>
+        <div class="resource" id="metrics"></div>
+      </section>
+    </div>
+    <section class="block recent"><div class="row"><h2><i data-icon="pulse"></i>Recent activity</h2><button class="link" data-tab="activity">View all <i data-icon="arrow"></i></button></div><ul id="latest"></ul></section>
+  </section>
+  <section id="connections" hidden>
+    <div class="heading"><div><h1>Connections</h1><p>Connect either platform or both. Your credentials stay on this computer and are sent only to the relevant service.</p></div></div>
+    <p id="account-note" role="status"></p>
+    <div class="grid accounts">
+      <form class="block" id="twitch" autocomplete="off">
+        <div class="row"><h2>Twitch</h2><span class="flag"></span></div>
+        <p>Register a <b>Public</b> application in the <a target="_blank" rel="noopener noreferrer" href="https://dev.twitch.tv/console/apps">Twitch developer console ↗</a>. Use the device code to authorize it.</p>
+        <label>Client ID<input name="clientId" required minlength="20" maxlength="64" spellcheck="false" autocomplete="off"></label>
+        <div class="row"><button class="primary">Connect Twitch</button><button type="button" class="forget" hidden>Forget</button></div>
+        <div id="code" hidden><h3>Authorize this device</h3><p>Enter this private code at <a href="https://www.twitch.tv/activate" rel="noopener noreferrer" target="_blank">twitch.tv/activate ↗</a> and verify your app name.</p><output></output></div>
+      </form>
+      <form class="block" id="kick" autocomplete="off">
+        <div class="row"><h2>Kick</h2><span class="flag"></span></div>
+        <p>Create an application in <a target="_blank" rel="noopener noreferrer" href="https://kick.com/settings/developer">Kick developer settings ↗</a>. Use its app credentials below.</p>
+        <label>Client ID<input name="clientId" required maxlength="180" autocomplete="off" spellcheck="false"></label>
+        <label>Client secret<input name="secret" type="password" required maxlength="250" autocomplete="new-password"></label>
+        <div class="row"><button class="primary">Connect Kick</button><button type="button" class="forget" hidden>Forget</button></div>
+      </form>
+    </div>
+    <div class="block chrome"><h2><i data-icon="window"></i>Chrome</h2><p>Keep this dashboard open in a single Chrome tab. Sign in to your streaming services in the same window. Chrome will ask before granting StreamTurn control.</p>
+    <button class="link" id="how">Chrome setup guide <i data-icon="arrow"></i></button></div>
+  </section>
+  <section id="activity" hidden>
+    <div class="heading"><div><h1>Activity</h1><p>The latest 40 events from this session. Times are shown in your local time zone.</p></div></div>
+    <ul class="block log" id="history"></ul>
+  </section>
+  <footer><span>StreamTurn 1.0.0</span><span>Running locally on this computer</span></footer>
+</main>
+<dialog id="edit" aria-labelledby="slot-title">
+  <form id="settings">
+    <div class="row"><h2 id="slot-title">Edit channels</h2><button type="button" aria-label="Close" class="icon close"><i data-icon="close"></i></button></div>
+    <div class="body">
+      <label class="choice"><input name="enabled" type="checkbox"> Enable this slot</label>
+      <label>Priority channels<textarea name="channels" spellcheck="false" rows="5" placeholder="One channel name per line"></textarea></label>
+      <p>List your favorites first. Use names only, without URLs or @. Duplicates are removed.</p>
+      <label class="choice"><input name="discover" type="checkbox"> Discover streams</label>
+      <p id="discover-description"></p>
+      <label id="category">Kick category<input name="category" maxlength="80" placeholder="Enter the exact category name"></label>
+      <div id="options"><label class="choice"><input name="points" type="checkbox"> Claim available channel point bonuses</label>
+      <label class="choice"><input name="declineCookies" type="checkbox"> Reject optional Twitch cookies when offered</label></div>
+      <p id="edit-error" role="alert"></p>
+    </div>
+    <div class="row actions"><button type="button" class="close">Cancel</button><button class="primary">Save changes</button></div>
+  </form>
+</dialog>
+<dialog id="guide" aria-labelledby="guide-title">
+  <div class="row"><h2 id="guide-title">Set up Chrome</h2><button aria-label="Close" class="icon close"><i data-icon="close"></i></button></div>
+  <ol>
+    <li>Sign in to Twitch or Kick in an open Google Chrome window. Connect the corresponding app under <b>Connections</b>.</li>
+    <li>Open <code>chrome://inspect/#remote-debugging</code> in a new tab. Turn on remote debugging only if you trust this local installation.</li>
+    <li>Return to this dashboard, choose <b>Panel only</b> for background playback or <b>Visible tabs</b> for regular tabs, and click <b>Start</b>.</li>
+    <li>Approve only the request you just started. Keep the dashboard open. Use <b>Stop</b> to disconnect and turn remote debugging off when finished.</li>
+  </ol>
+  <p class="warning">This permission lets StreamTurn control your entire Chrome session, including other tabs and saved site data. Use a trusted desktop.</p>
+  <button class="primary close">Got it</button>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Connect to Chrome?</h2>
+  <p>Chrome will ask to give StreamTurn control of this browser session, including other tabs, cookies and saved site data. Approve only the prompt you start yourself.</p>
+  <p>Remote debugging must be enabled in <code>chrome://inspect/#remote-debugging</code>. Keep this page open while monitoring.</p>
+  <div class="row actions"><button class="close">Cancel</button><button id="allow" class="primary">Request access</button></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>
