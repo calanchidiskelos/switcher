@@ -1,5 +1,5 @@
 // Read the visible Twitch inventory in English or Italian. Do not access
-// account credentials, private APIs or claim controls.
+// account credentials or private APIs. Never click claim controls.
 const inventory = 'https://www.twitch.tv/drops/inventory';
 
 function inspectInventory() {
@@ -29,10 +29,12 @@ function inspectInventory() {
   const age = /^(?:(?:\d+|un|una|uno|alcuni|qualche)\s+(?:second[oi]|minut[oi]|or[ae]|giorn[oi]|settiman[ae]|mes[ei]|ann[oi]) fa|un['’]ora fa|l['’]altro ieri|ieri|oggi|adesso|ora|pochi secondi fa|poco fa|un minuto fa|meno di un minuto fa|(?:\d+|a|an|a few|less than a)\s+(?:second|minute|hour|day|week|month|year)s? ago|today|yesterday|just now)$/i;
   const percent = /(?:^|\s|\()(\d{1,3}(?:[.,]\d+)?)\s*%/;
   const badge = /^(?:badge|stemma|stemma social media|chat badge|social media badge)$/i;
-  const confirmed = /^(?:riscattat[oa]|ottenut[oa]|claimed|earned|[✓✔])$/i;
-  const claim = /^(?:riscatta|ritira|richiedi|collega|visualizza codice|mostra codice|claim|claim now|connect|show code|view code)\b/i;
+  const emote = /^(?:(?:twitch )?(?:chat )?(?:emote|emoticon)|(?:emote|emoticon) (?:di )?twitch)$/i;
+  const confirmed = /^(?:riscattat[oa]|riscoss[oa]|ottenut[oa]|claimed|earned|[✓✔])$/i;
+  const claim = /^(?:riscatta|riscuoti|ritira|richiedi|collega|visualizza codice|mostra codice|claim|connect|link account|show code|view code)\b/i;
+  const ready = /^(?:(?:riscatta|riscuoti|ritira|richiedi)(?: ora| (?:la )?ricompensa| (?:il )?drop)?|pront[oa] per il riscatto|claim(?: now| (?:the )?(?:reward|drop))?|ready to claim)$/i;
   const numeric = /^\d+$/;
-  const metadata = /^(?:drop|emote|ricompensa|in avanzamento|in corso|reward|in progress|completed|completat[oa]|(?:di )?\d+ (?:or[ae]|minuti?)\b.*)$/i;
+  const metadata = /^(?:drop|ricompensa|in avanzamento|in corso|reward|in progress|completed|completat[oa]|(?:(?:di|of) )?\d+ (?:or[ae]|minut[oi]|hours?|minutes?)\b.*)$/i;
   const images = [...main.querySelectorAll('img')].filter(visible);
   const earned = new Set();
   const progress = [];
@@ -50,15 +52,21 @@ function inspectInventory() {
       if (lines.some(s => /^(?:code|codice)\b/i.test(s))) break;
       const pct = lines.filter(s => percent.test(s));
       const dated = lines.some(s => age.test(s));
-      const labelled = lines.some(s => badge.test(s));
-      if (!pct.length && !dated && !labelled) continue;
-      const labels = [...new Set(lines.filter(s => ![age, percent, badge, confirmed, claim, numeric, metadata]
+      const isEmote = lines.some(s => emote.test(s));
+      const labelled = isEmote || lines.some(s => badge.test(s));
+      const pending = lines.some(s => ready.test(s));
+      if (!pct.length && !dated && !labelled && !pending) continue;
+      const labels = [...new Set(lines.filter(s => ![age, percent, badge, emote, confirmed, claim, ready, numeric, metadata]
         .some(re => re.test(s)) && s.length <= 200 && !/(?:https?:\/\/|@)/i.test(s)))];
       if (labels.length !== 1) continue;
       const [reward] = labels;
-      if (pct.length) {
-        const value = Number(pct[0].match(percent)[1].replace(',', '.'));
-        if (pct.length === 1 && value >= 0 && value <= 100 && ongoing.includes(block(lines))) {
+      if (pct.length || pending) {
+        // A claim button can replace the percentage after viewing completes.
+        // Disabled controls and account-link prompts do not prove completion.
+        if (!pct.length && (lines.some(s => claim.test(s) && !ready.test(s)) ||
+            [...box.querySelectorAll('button:disabled,[aria-disabled="true"]')].some(visible))) break;
+        const value = pct.length ? Number(pct[0].match(percent)[1].replace(',', '.')) : 100;
+        if (pct.length <= 1 && value >= 0 && value <= 100 && ongoing.includes(block(original))) {
           progress.push({ reward, percent: value });
           observed = true;
           last = image;
@@ -67,9 +75,10 @@ function inspectInventory() {
       }
       if (lines.some(s => claim.test(s))) break;
       const quantity = lines.findIndex(s => /^[1-9]\d*$/.test(s));
-      const datedCard = dated && quantity > 0 && age.test(lines[quantity - 1]) && lines[quantity + 1] === reward;
+      const datedCard = dated && ((quantity > 0 && age.test(lines[quantity - 1]) && lines[quantity + 1] === reward) ||
+        (isEmote && quantity < 0));
       const checked = labelled && (lines.some(s => confirmed.test(s)) ||
-        [...box.querySelectorAll('[aria-label="Claimed" i], [aria-label="Riscattato" i], [aria-label="Riscattata" i], [data-a-target*="checkmark" i]')].some(visible));
+        [...box.querySelectorAll('[aria-label="Claimed" i], [aria-label="Riscattato" i], [aria-label="Riscattata" i], [aria-label="Riscosso" i], [aria-label="Riscossa" i], [data-a-target*="checkmark" i]')].some(visible));
       if ((datedCard || checked) && redeemed.includes(block(original))) {
         earned.add(reward);
         observed = true;
@@ -114,7 +123,7 @@ export async function readGamingInventory(page, targets=[]) {
         }
         for (const row of part.progress) progress.set(row.reward, row.percent);
         // Stop early if all requested rewards are present. Only declare a
-        // badge missing after reaching the end of the claimed history.
+        // reward missing after reaching the end of the claimed history.
         if (targeted && !wanted.size && part.observed) return {earned:[...earned],progress:[]};
         const key = JSON.stringify([part.height, part.earned, part.progress]);
         stable = part.end && !part.busy && loaded && key === tail ? stable + 1 : 0;

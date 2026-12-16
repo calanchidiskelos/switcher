@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { config, makeSlot, select, batch, selectForSlot } from './core.mjs';
-import { Gaming, compareBadges } from './gaming.mjs';
+import { Gaming, compareRewards } from './gaming.mjs';
 
 const start = Date.UTC(2026, 11, 13, 12);
 const minute = 60_000;
 const campaign = (game, reward, minutes = 30) => ({
-  game, reward, minutes, until: start + 120 * minute, href: '/directory/category/' + game,
+  game, reward, kind: 'badge', autoClaim: true, minutes, until: start + 120 * minute, href: '/directory/category/' + game,
 });
 const first = campaign('Game A', 'Apex Sigil', 30);
 const second = campaign('Game B', 'Gold Recap', 45);
@@ -199,12 +199,82 @@ test('Only Twitch slots can share channels when Discover is off', async () => {
 test('Badges earned on multiple games or channels count once', () => {
   const list = [first, { ...second, reward: ' APEX\u200b  SIGIL ' }, second, third,
     { ...third, reward: 'Expired', until: start - minute }, { ...third, reward: 'Invalid', minutes: 0 }];
-  const summary = compareBadges(list, inventory(['apex sigil', 'RUNEscape santa hat', 'Other'],
+  const summary = compareRewards(list, inventory(['apex sigil', 'RUNEscape santa hat', 'Other'],
     [{ reward: 'Gold Recap', percent: 45 }]), start);
   assert.equal(summary.total, 3);
   assert.equal(summary.earned, 2);
   assert.equal(summary.remaining, 1);
   assert.deepEqual(summary.missing.map(c => [c.reward, c.percent]), [['Gold Recap', 45]]);
+});
+
+test('Discover selects emotes and badges while preserving badge-only alerts', async () => {
+  const {state,cycle,calls,gaming} = fixture();
+  const emote = {...first,kind:'emote',reward:'Wave'};
+  state.list = [emote,second,{...third,kind:'game'},{...third,kind:undefined}];
+  state.inventory = inventory([], [{reward:emote.reward,percent:65}]);
+  assert.deepEqual(await cycle(),['channel_a','channel_b']);
+  const g=gaming.status;
+  assert.deepEqual(calls.games,[first.game,second.game]);
+  assert.deepEqual([g.total,g.earned,g.remaining,g.reward,g.game,g.slot],[1,0,1,second.reward,second.game,'twitch-2']);
+  const r=g.rewards;
+  assert.deepEqual([r.total,r.earned,r.remaining,r.kind,r.reward,r.progress,r.slot],[2,0,2,'emote','Wave',65,'twitch-1']);
+  state.inventory=inventory(['wave',second.reward]);
+  state.now+=minute;
+  assert.deepEqual(await cycle(),[null,null]);
+  assert.equal(g.rewards.earned,2);
+  assert.equal(g.earned,1);
+  assert.equal(g.reward,null);
+  assert.equal(g.rewards.kind,undefined);
+  state.online=['alpha','beta'];
+  assert.deepEqual(await cycle(),['alpha','beta']);
+  assert.equal(g.rewards,null);
+});
+
+test('An emote at 100% waits for a manual claim without selecting another stream for it', async () => {
+  const {state,cycle,calls,gaming}=fixture(false);
+  state.list=[{...first,kind:'emote',autoClaim:false}];
+  assert.deepEqual(await cycle(),['channel_a']);
+  assert.match(gaming.status.message,/inventory/i);
+  assert.doesNotMatch(gaming.status.message,/automatic/i);
+  assert.equal(gaming.status.reward,null);
+  assert.equal(gaming.status.total,0);
+  state.inventory=inventory([],[{reward:first.reward,percent:100}]);
+  assert.deepEqual(await cycle(),[null]);
+  assert.deepEqual(gaming.status.rewards.pending,[first.reward]);
+  assert.equal(gaming.status.rewards.earned,0);
+  assert.equal(calls.games.length,1);
+  state.inventory=inventory([first.reward]);
+  assert.deepEqual(await cycle(),[null]);
+  assert.deepEqual(gaming.status.rewards.pending,[]);
+  assert.equal(gaming.status.rewards.earned,1);
+  state.inventory=new Error();
+  await cycle();
+  assert.equal(gaming.status.rewards,null);
+});
+
+test('An automatic emote at 100% yields to the next campaign without a manual claim prompt',async()=>{
+  const {state,cycle,calls,gaming}=fixture(false);
+  state.list=[{...first,kind:'emote'},second];
+  state.inventory=inventory([],[{reward:first.reward,percent:100}]);
+  assert.deepEqual(await cycle(),['channel_b']);
+  assert.deepEqual(calls.games,[second.game]);
+  assert.deepEqual(gaming.status.rewards.pending,[]);
+  assert.equal(gaming.status.rewards.remaining,2);
+  assert.equal(gaming.status.remaining,1);
+  assert.equal(gaming.status.rewards.kind,'badge');
+});
+
+test('Multiple emote tiers in one campaign occupy just one slot', async () => {
+  const {state,cycle,gaming}=fixture();
+  const emote={...first,kind:'emote',campaignKey:'campaign'};
+  state.list=[emote,{...emote,reward:'Second tier',minutes:60},third];
+  state.channels.set(first.game,['channel_a','channel_b']);
+  assert.deepEqual(await cycle(),['channel_a','channel_c']);
+  state.online=['channel_a','channel_c'];
+  state.inventory=inventory([first.reward]);
+  assert.deepEqual(await cycle(),['channel_a','channel_c']);
+  assert.equal(gaming.status.rewards.reward,'Second tier');
+  assert.equal(gaming.status.rewards.earned,1);
 });
 
 test('Live priorities skip campaigns, inventory and directory checks', async () => {

@@ -93,6 +93,17 @@ test('One aggregate alert per sample, with no false recovery from missing metric
   assert.equal(run({},sample(normal)),'');
 });
 
+test('Missing emotes never trigger a badge alert or inflate the badge count',()=>{
+  const {run,timestamp}=fixture();
+  const snapshot=total=>({gaming:{checkedAt:timestamp(),total,earned:0,remaining:total,
+    rewards:{total:total+1,earned:0,remaining:total+1,kind:'emote',reward:'ExampleWave'}}});
+  assert.equal(run({},snapshot(0)),'');
+  const text=run({},snapshot(1));
+  assert.match(text,/1 watch-time badge missing out of 1/);
+  assert.doesNotMatch(text,/ExampleWave/);
+  assert.equal(run({},snapshot(1)),'');
+});
+
 test('Only verified badge counts are reported for managed Twitch slots',()=>{
   const {run,timestamp}=fixture();
   const snapshot=(patch={})=>({gaming:{checkedAt:timestamp(),total:5,earned:3,remaining:2,

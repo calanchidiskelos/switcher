@@ -51,13 +51,19 @@ Create an application in [Kick developer settings](https://kick.com/settings/dev
 | Order | Twitch | Kick |
 | --- | --- | --- |
 | 1 | First available channel on this slot's priority list | First live channel on the priority list |
-| 2 | With Discover enabled, a stream eligible for a missing Twitch Gaming watch badge | With Discover enabled, a stream with active Drops in the selected category |
+| 2 | With Discover enabled, a stream offering a missing Twitch Gaming badge or emote for watch time | With Discover enabled, a stream with active Drops in the selected category |
 | 3 | An available channel from the other enabled Twitch list | Wait for the next check |
 | 4 | With Discover enabled, a random live stream that may have no Drops | |
 
 The Twitch slots avoid playing the same channel. Turn off **Discover streams** to use lists only. The default check interval is 60 seconds. In random Twitch Discover, a confirmed player error #3 or exhausted recovery attempts pause that channel for both slots for one hour.
 
-Badge checks compare active campaigns with the signed-in Twitch inventory. Detection depends on the platform's pages and available language labels. StreamTurn does not claim Drops or guarantee progress, rewards or simultaneous credit. Check your [Twitch inventory](https://www.twitch.tv/drops/inventory) for the actual status. Claiming available channel point bonuses and declining optional Twitch cookies are separate, opt-in settings. Follow the rules of the platforms you use.
+### Twitch Gaming badges and emotes
+
+When a Twitch slot needs Discover, StreamTurn checks [active campaigns](https://www.twitch.tv/drops/campaigns) published by **Twitch Gaming**. It looks for Twitch chat badges and emotes earned by watching. It skips in-game items, purchases, subscriptions, gifts and offers that require extra actions. It checks each offer separately when Twitch groups several offers under one game.
+
+The dashboard shows separate badge and emote counts. It compares reward names with your signed-in [Twitch inventory](https://www.twitch.tv/drops/inventory). Once watch time reaches 100%, Discover can move on. A reward counts as claimed only once it appears in the claimed section. If a claim is required, use **Inventory** to complete it yourself. StreamTurn never presses a Drop claim button. Optional Telegram alerts for missing badges still count badges only.
+
+Detection depends on the English or Italian labels Twitch displays. Ambiguous offers may be skipped and rewards with identical names may be confused. Twitch controls progress and credit. StreamTurn cannot guarantee a reward or simultaneous credit across streams. Channel point bonuses and optional Twitch cookie settings remain separate, opt-in features. Follow the rules of the platforms you use.
 
 ## Privacy and permissions
 

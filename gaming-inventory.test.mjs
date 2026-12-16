@@ -6,6 +6,7 @@ import { readGamingInventory } from './gaming-inventory.mjs';
 const expected = 'https://www.twitch.tv/drops/inventory';
 const header = 'Drop e ricompense\nInventario\nTutte le campagne\nStemma social media\nDrop\nIn avanzamento';
 const history = 'Riscosso\nSaranno visibili solo le ricompense Drop riscattate entro gli ultimi sei mesi.';
+const english = { heading: 'Drops & Rewards\nInventory\nAll Campaigns\nIn Progress', history: 'Claimed' };
 const visible = { closest: () => null, getClientRects: () => [1] };
 const claimed = name => ({ text: '10 giorni fa\n1\n' + name });
 
@@ -22,18 +23,20 @@ function fixture(cards, options = {}) {
       const current = typeof cards === 'function' ? cards(area.scrollTop, time) : cards;
       const other = { ...visible, innerText: 'Altre ricompense',
         getBoundingClientRect: () => ({ top: 910 - area.scrollTop }) };
+      const active = x => x.active ?? x.text.includes('%');
       const main = {
         ...visible, parentElement: area,
-        innerText: [options.heading ?? header, ...current.filter(x => x.text.includes('%')).map(x => x.text),
-          options.history ?? history, ...current.filter(x => !x.text.includes('%') && !x.other).map(x => x.text),
+        innerText: [options.heading ?? header, ...current.filter(active).map(x => x.text),
+          options.history ?? history, ...current.filter(x => !active(x) && !x.other).map(x => x.text),
           ...(options.other ? [other.innerText, ...current.filter(x => x.other).map(x => x.text)] : [])].join('\n'),
         querySelectorAll: selector => selector === 'img' ? images :
           selector.startsWith('h1') ? [other] : options.busy ? [visible] : [],
       };
-      const images = current.map(({ text, hidden, check, extra }) => {
+      const images = current.map(({ text, hidden, check, extra, disabled }) => {
         const image = { ...visible, getClientRects: () => hidden ? [] : [1] };
         const wrap = { innerText: text, parentElement: main, querySelectorAll: selector =>
-          selector === 'img' ? (extra ? [image, image] : [image]) : check ? [visible] : [] };
+          selector === 'img' ? (extra ? [image, image] : [image]) :
+          (selector.startsWith('button:disabled') ? disabled : check) ? [visible] : [] };
         image.parentElement = wrap;
         return image;
       });
@@ -54,9 +57,57 @@ test('English inventory distinguishes claimed items, progress, and pending actio
   const { page } = fixture([
     {text:'10 days ago\n1\nWatch badge'}, {text:'Chat Badge\nWinter\nClaimed'},
     {text:'Summer\n100%\nClaim Now'}, {text:'1 minute ago\n1\nAutumn\nClaim'},
-  ], {heading:'Drops & Rewards\nInventory\nAll Campaigns\nIn Progress',history:'Claimed'});
+  ], english);
   assert.deepEqual(await readGamingInventory(page), {
     earned:['Watch badge','Winter'],progress:[{reward:'Summer',percent:100}]
+  });
+});
+
+test('English emotes require claim evidence in the claimed section', async () => {
+  const { page, visits } = fixture([
+    { text: 'Twitch Chat Emote\nBlueCat', check: true }, { text: 'Emote\nGreenCat\nClaimed' },
+    { text: 'An hour ago\nTwitch Emote\nPurpleCat' }, { text: 'Yesterday\n1\nPinkCat\nEMOTICON' },
+    { text: 'Emote\nUnchecked' }, { text: 'Emote\nProgressOnly\nEarned', active: true },
+    { text: 'Emote\nPending\nClaim Now', check: true }, { text: 'Today\nEmote\nUnlinked\nConnect account' },
+    { text: 'In-game emote\nOther\nClaimed' },
+  ], english);
+  assert.deepEqual(await readGamingInventory(page), {
+    earned: ['BlueCat', 'GreenCat', 'PurpleCat', 'PinkCat'], progress: [],
+  });
+  assert.deepEqual(visits,[expected]);
+});
+
+test('Claim-ready emotes remain at 100% without claiming or replacing explicit progress', async () => {
+  const { page } = fixture([
+    { text: 'Chat Badge\nWinter\nClaimed' },
+    { text: 'EMOTE\nWave\nClaim Now', active: true },
+    { text: 'Chat Emote\nSmile\nReady to claim', active: true },
+    { text: 'Dance\n100% of 1 hour\nClaim' },
+    { text: 'Emote\nWink\n45% of 2 hours\nClaim', disabled: true },
+    { text: 'Emote\nLocked\nClaim', active: true, disabled: true },
+    { text: 'Emote\nUnlinked\nClaim\nLink account', active: true },
+    { text: 'Emote\nPaid\nClaim with a subscription', active: true },
+  ], english);
+  assert.deepEqual(await readGamingInventory(page,['Winter','Wave','Smile','Dance','Wink']), {
+    earned: ['Winter'], progress: [
+      { reward: 'Wave', percent: 100 }, { reward: 'Smile', percent: 100 },
+      { reward: 'Dance', percent: 100 }, { reward: 'Wink', percent: 45 },
+    ],
+  });
+});
+
+test('Italian Twitch emotes support dated, confirmed, pending and partial rewards', async () => {
+  const { page } = fixture([
+    { text: 'EMOTICON\nWoTSteve\nRiscossa' }, { text: 'Ieri\nEmote di Twitch\nWave' },
+    { text: 'Emote Twitch\nSmile\nRiscuoti ora', active: true },
+    { text: 'Emoticon di Twitch\nWink\n12,5% di 1 ora' },
+    { text: 'Emote\nUnlinked\nRiscatta\nCollega account', active: true },
+    { text: 'Emote\nLocked\nRiscuoti', active: true, disabled: true },
+  ]);
+  assert.deepEqual(await readGamingInventory(page), {
+    earned: ['WoTSteve', 'Wave'], progress: [
+      { reward: 'Smile', percent: 100 }, { reward: 'Wink', percent: 12.5 },
+    ],
   });
 });
 
@@ -105,7 +156,7 @@ test('Scrolling waits for content and keeps earlier cards', async () => {
   assert.ok(area.scrollTop >= 1000);
 });
 
-test('Stop early only when all requested badges are claimed', async () => {
+test('Stop early only when all requested rewards are claimed', async () => {
   const {page,area}=fixture([claimed('First'),claimed('Second')],{height:60000});
   assert.deepEqual((await readGamingInventory(page,['first','Second'])).earned,['First','Second']);
   assert.ok(area.scrollTop<500);

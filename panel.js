@@ -127,6 +127,29 @@ function fillEvents(el,items){
     el.append(row);
   }
 }
+function drawRewards(gaming,preview) {
+  const rewards=gaming?.rewards;
+  const known=Number.isInteger(rewards?.total);
+  const fraction=known&&rewards.total?rewards.earned/rewards.total:0;
+  $('earned').textContent=known?rewards.earned+'/'+rewards.total:'–';
+  $('arc').setAttribute('stroke-dasharray',(100*fraction)+' 100');
+  $('badges').textContent=known&&rewards.total
+    ?(rewards.remaining?rewards.remaining+' reward'+(rewards.remaining===1?'':'s')+' remaining':'All rewards claimed')
+    :'Badges and emotes';
+  const counts=$('reward-counts');
+  counts.hidden=!known;
+  counts.textContent=known?'Badges '+gaming.earned+'/'+gaming.total+' · Emotes '+
+    (rewards.earned-gaming.earned)+'/'+(rewards.total-gaming.total):'';
+  $('badge-info').textContent=preview?'Discover checks watch-time rewards after your priority list.':
+    gaming?.message||'Waiting for Discover.';
+  const kind=rewards?.kind==='emote'?'Emote':rewards?.kind==='badge'?'Badge':'';
+  const detail=$('reward');
+  detail.textContent=[kind,rewards?.reward,rewards?.game,Number.isFinite(rewards?.progress)?rewards.progress+'%':''].filter(Boolean).join(' · ');
+  detail.hidden=!detail.textContent;
+  const pending=$('pending-emotes');
+  pending.hidden=!rewards?.pending?.length;
+  pending.textContent=pending.hidden?'':'Watch time complete. Check your inventory to claim '+rewards.pending.join(', ')+'.';
+}
 function draw(){
   const {accounts,slots,health,gaming,events,standby,demo,browserState}=data;
   const connected=accounts.twitch||accounts.kick;
@@ -143,12 +166,7 @@ function draw(){
   start.className=standby?'primary':'stop';
   start.replaceChildren(icon(standby?'play':'stop',14),busy||data.busy?'Please wait':standby?'Start':'Stop');
   slots.forEach(renderCard);
-  const known=Number.isInteger(gaming?.total);
-  $('earned').textContent=known?gaming.earned+'/'+gaming.total:'–';
-  $('arc').setAttribute('stroke-dasharray',(gaming?.total?100*gaming.earned/gaming.total:0)+' 100');
-  $('badges').textContent=known&&gaming.total?(gaming.remaining?gaming.remaining+' badge'+(gaming.remaining===1?'':'s')+' remaining':'All watch badges collected'):'Watch badges';
-  $('badge-info').textContent=standby||demo?'Checked when Twitch Discover looks for eligible streams.':gaming?.message||'Waiting for Discover.';
-  $('reward').textContent=[gaming?.game,gaming?.reward,Number.isFinite(gaming?.progress)?gaming.progress+'%':''].filter(Boolean).join(' · ');
+  drawRewards(gaming,standby||demo);
   $('sample').textContent=health?.sampledAt?'Sample at '+fmt(health.sampledAt):demo?'Preview':'Hourly';
   [health?.cpuPercent,health?.memoryPercent,health?.diskPercent].forEach((value,i)=>{
     metrics[i].querySelector('meter').value=value??0;
@@ -193,7 +211,7 @@ function openEditor(i) {
   f.points.checked=item.points;f.declineCookies.checked=item.declineCookies;
   $('options').hidden=i===2;
   $('discover-description').textContent=i===2?'Look for streams with active Drops in this category after your list.':
-    'After your list, check missing watch badges, then the other list, then random streams. Turn off Discover to use lists only.';
+    'After your list, look for Twitch Gaming badges and emotes earned by watching, then try the other list and finally a random stream. Turn off Discover to use lists only.';
   category();$('edit-error').textContent='';$('edit').showModal();f.channels.focus();
 }
 form.onsubmit=async e=>{

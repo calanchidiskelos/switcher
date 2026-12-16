@@ -38,6 +38,7 @@ fieldset input,.sr{position:absolute;width:1px;height:1px;opacity:0}
 .detail p.bad,#edit-error,.bad{color:var(--bad)}
 h2{font-size:17px;gap:10px;font-weight:630;letter-spacing:-.35px}h2 i{color:var(--mint)}h3{font-size:15px;font-weight:580}
 .rewards h2 i{color:#c6a9ff}.reward-body{margin-top:20px;gap:17px}.reward-body p{margin-top:4px;font-size:13px}
+#reward-counts{color:#d9c6ff;font-variant-numeric:tabular-nums}#reward{color:var(--ink)}#pending-emotes{color:#ffd69a}
 #ring{position:relative;width:76px;flex:none}#ring svg{transform:rotate(-90deg)}
 circle{stroke:#2b303c;stroke-width:6;fill:none}#arc{stroke:#bb99ff;stroke-linecap:round}#earned{position:absolute;inset:0;display:grid;place-items:center;letter-spacing:-.4px}
 small,.metric{font-size:13px;color:var(--muted)}.resource{margin-top:19px;display:grid;gap:10px}
