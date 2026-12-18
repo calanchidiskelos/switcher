@@ -41,7 +41,7 @@ const names=['Twitch 1','Twitch 2','Kick'];
 const cards=names.map((name,i)=>{
   const el=document.createElement('article');
   el.className='slot';
-  el.innerHTML='<div class="art"><div class="slot-top"><div class="platform"></div><span class="flag"></span></div><h3></h3></div><div class="detail"><div class="row"><span>Priority list</span><b></b></div><div class="row"><span>Discover</span><b></b></div><p></p><button>Manage channels</button></div>';
+  el.innerHTML='<div class="art"><div class="slot-top"><div class="platform"></div><span class="flag"></span></div><h3></h3></div><div class="detail"><div class="row"><span>Priority list</span><b></b></div><div class="row"><span>Discover</span><b></b></div><div class="row"><span>Video quality</span><b></b></div><p></p><button>Manage channels</button></div>';
   const get=selector=>el.querySelector(selector);
   get('.art').append(wave(i));
   get('.platform').append(icon(i===2?'kick':'twitch',20),name);
@@ -105,7 +105,12 @@ function renderCard(slot,i){
   const count=spec.channels.length;
   values[0].textContent=count+' channel'+(count===1?'':'s');
   values[1].textContent=spec.fallback===null?'Off':slot.platform==='kick'?spec.fallback:'Twitch Gaming';
-  const origin={priority:'Priority list',shared:'Other list',open:'Random Discover',fallback:'Drops'}[slot.source];
+  const q=slot.playback?.quality;
+  const measured=playing&&slot.managed&&!failed&&slot.target&&Number.isInteger(q?.height)&&q.height>0&&q.height<=8640;
+  const fallback=measured&&q.code==='fallback'&&q.height===q.choice;
+  values[2].textContent=measured?q.height+'p'+(q.height===360?'':fallback?' · 360p unavailable':' · Target 360p'):'–';
+  values[2].title='StreamTurn prefers 360p. This row shows the resolution measured during playback.';
+  const origin={priority:'Priority list',shared:'Other list',open:'Random Discover',category:'Category',fallback:'Drops'}[slot.source];
   info.textContent=slot.error || (!spec.enabled?'Enable this slot in settings.':!ready?'Connect '+(i===2?'Kick':'Twitch')+' to start.':
     !slot.managed?(!count && spec.fallback===null?'Add a channel to get started.':data.standby?'Ready for a session.':'Restart to apply slot changes.'):
     playing?(origin||'Live')+' · '+duration(slot.playback?.seconds||0)+' played':slot.state);
@@ -210,7 +215,7 @@ function openEditor(i) {
   f.discover.checked=item.fallback!==null;f.category.value=item.fallback||'';
   f.points.checked=item.points;f.declineCookies.checked=item.declineCookies;
   $('options').hidden=i===2;
-  $('discover-description').textContent=i===2?'Look for streams with active Drops in this category after your list.':
+  $('discover-description').textContent=i===2?'After your list, look for unclaimed watch-time Drops in this category, then try any live channel in the category. If none are available, search all of Kick. Turn off Discover to use your list only.':
     'After your list, look for Twitch Gaming badges and emotes earned by watching, then try the other list and finally a random stream. Turn off Discover to use lists only.';
   category();$('edit-error').textContent='';$('edit').showModal();f.channels.focus();
 }

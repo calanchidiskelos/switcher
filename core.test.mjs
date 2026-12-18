@@ -161,3 +161,54 @@ test('API errors leave the current selection unchanged', async () => {
   assert.equal(slot.status.target, 'beta');
   assert.equal((await select(slot, mockApi(['alpha']))).target, 'alpha');
 });
+
+test('Kick checks the list, unclaimed Drops, category, then all streams and reuses category results',async()=>{
+  const slots=slotsOf({...kick,fallback:'Example Game'});
+  const [slot]=slots, calls=[];
+  let live=[], local=[], eligible=[], global=['elsewhere'];
+  const client={
+    live:async()=>live,
+    categories:async category=>{calls.push(category);return category?local:global;},
+    verify:async()=>eligible
+  };
+  const check=async (occupied=[])=>{
+    const result=await selectForSlot(slot,slots,batch(slots,{kick:client}),null,new Set(occupied),100,()=>0);
+    Object.assign(slot.status,result);
+    return [result.target,result.source];
+  };
+  assert.deepEqual(await check(),['elsewhere','open']);
+  assert.deepEqual(calls.splice(0),['Example Game','']);
+  local=['ordinary','reward'];
+  assert.deepEqual(await check(),['ordinary','category']);
+  assert.deepEqual(calls.splice(0),['Example Game']);
+  local.reverse();
+  assert.deepEqual(await check(),['ordinary','category']);
+  eligible=['unknown','reward'];
+  assert.deepEqual(await check(),['reward','fallback']);
+  eligible=[];
+  assert.deepEqual(await check(),['reward','category']);
+  live=['demo-tv'];
+  calls.length=0;
+  assert.deepEqual(await check(),['demo-tv','priority']);
+  assert.deepEqual(calls,[]);
+  live=[];
+  slot.cooldown.set('reward',101);
+  local.push('login','demo-tv','../no');
+  assert.deepEqual(await check(['ordinary']),['elsewhere','open']);
+  global=[];
+  const empty=await selectForSlot(slot,slots,batch(slots,{kick:client}),null,new Set(['ordinary']),100);
+  assert.equal(empty.target,null);
+  assert.match(empty.error,/Kick/);
+  slot.spec.fallback=null;
+  calls.length=0;
+  const off=await selectForSlot(slot,slots,batch(slots,{kick:client}),null,new Set(),100);
+  assert.deepEqual(off,{target:null,source:null,live:[]});
+  assert.deepEqual(calls,[]);
+});
+
+test('Kick does not mask a category API failure with a global search',async()=>{
+  const slots=slotsOf({...kick,fallback:'Example Game'});
+  const api=batch(slots,{kick:{live:async()=>[],verify:async()=>[],
+    categories:async category=>{if(category) throw Error('Network failed');return ['elsewhere'];}}});
+  await assert.rejects(selectForSlot(slots[0],slots,api,null,new Set()),/Network failed/);
+});

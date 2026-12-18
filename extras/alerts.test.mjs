@@ -50,6 +50,20 @@ test('Persistent conditions count independent readings and recover only once',()
   assert.match(run({id:'kick',platform:'kick',state:'Player stalled, retry limit reached'}),/Kick .*stalled/);
 });
 
+test('Kick Discover needs two separate empty searches, then sends one alert and one recovery',()=>{
+  const {run,timestamp}=fixture();
+  const empty={platform:'kick',id:'kick',state:'No eligible stream',target:null,error:'sample_channel'};
+  const checkedAt=timestamp();
+  assert.equal(run({...empty,checkedAt}),'');
+  assert.equal(run({...empty,checkedAt}),'');
+  assert.match(run(empty),/^Kick .*Discover found no live channel/);
+  assert.equal(run(empty),'');
+  assert.match(run({id:'kick',platform:'kick'}),/^Kick .*normal/);
+  assert.equal(run({id:'kick',platform:'kick'}),'');
+  assert.equal(run({...empty,error:null}),'');
+  assert.equal(run({...empty,error:null}),'');
+});
+
 test('Transient failures are filtered, raw errors never leave the workflow',()=>{
   const {run}=fixture();
   const error={error:'sample_channel https://example.invalid/<private>'};

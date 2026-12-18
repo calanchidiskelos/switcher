@@ -1,4 +1,5 @@
 import {bases,validName} from './core.mjs';
+import {checkQuality} from './quality.mjs';
 
 export function channelAt(platform,raw) {
   try {
@@ -68,6 +69,10 @@ export function videoStatus({platform,name,points,declineCookies=false,randomDis
   const time=v.currentTime;
   const sample={...info,state:v.readyState<3?'Buffering':'Playing',check:true,time};
   if(v.readyState>=3 && !v.seeking && v.playbackRate>0 && Number.isFinite(time)) {
+    if(Number.isInteger(v.videoHeight) && v.videoHeight>0 && v.videoHeight<=8640) {
+      sample.height=v.videoHeight;
+      sample.document=performance.timeOrigin;
+    }
     // Find the played interval containing the current position.
     // Seeking into unseen content starts a separate interval.
     const ranges=v.played;
@@ -226,6 +231,15 @@ export class Players {
     }
     if(result.check && now-health.since>=60000) return 'Player stalled, retry limit reached';
     if(result.check && now-health.since>20000) return 'Checking playback';
+    if(result.height && !result.classification && !result.unavailable && (!result.cookieBanner||result.cookieBanner==='absent')) {
+      const current=()=>linked() && this.health.get(spec.id)===health && this.pages.get(spec.id)===page &&
+        !page.isClosed() && slot.spec===spec && spec.enabled!==false && status.target===target && !status.error &&
+        channelAt(spec.platform,page.url())===target;
+      const params={platform:spec.platform,name:target,epoch:result.document,measured:result.height};
+      const quality=await checkQuality(page,health,params,current).catch(()=>null);
+      if(!current())return 'Checking playback';
+      if(quality && playback && status.playback===playback)playback.quality=quality;
+    }
     if(result.state==='Playing' && !playback) return 'Checking playback';
     return result.state;
   }

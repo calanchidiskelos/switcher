@@ -6,7 +6,7 @@ import {discoverPauses} from './discover-pauses.mjs';
 import {settings,saveSettings} from './storage.mjs';
 
 const iso=()=>new Date().toISOString();
-const suffix={priority:'Priority list',shared:'Other list',open:'Random Discover',fallback:'Drops'};
+const suffix={priority:'Priority list',shared:'Other list',open:'Random Discover',category:'Category',fallback:'Drops'};
 const label={'twitch-1':'Twitch 1','twitch-2':'Twitch 2',kick:'Kick'};
 function safeError(e) {
   if(e?.code==='TWITCH_AUTH_REQUIRED') return 'Reconnect Twitch in Connections.';
@@ -71,12 +71,10 @@ export class Engine {
     this.clients={};
     for(const platform of ready) {
       const client=clients[platform];
-      this.clients[platform]={live:client.live,categories:client.discover,discover:async category=>{
-        const pool=await client.discover(category);
-        if(this.demo || !pool.length) return pool;
-        const allowed=await this.players.verify(platform,category,pool);
-        return pool.filter(n=>allowed.includes(n));
-      }};
+      this.clients[platform]={
+        live:client.live,categories:client.discover,
+        verify:(category,pool)=>this.demo ? pool : this.players.verify(platform,category,pool)
+      };
     }
     this.busy=true;
     try {
@@ -151,9 +149,10 @@ export class Engine {
             if(!current()) return;
             const keep=choice.target && choice.target===before.target && result==='Stream selected' && !before.error;
             if(!keep) delete status.playback;
-            Object.assign(status,choice,{state:keep?before.state:result,error:null});
-            if(before.target!==choice.target || before.source!==choice.source || before.error || !before.checkedAt)
-              this.record(s,choice.target?suffix[choice.source]+' · '+choice.target:result);
+            const error=!this.demo && result==='No eligible stream' ? choice.error??null : null;
+            Object.assign(status,choice,{state:keep?before.state:result,error});
+            if(before.target!==choice.target || before.source!==choice.source || before.error!==error || !before.checkedAt)
+              this.record(s,choice.target?suffix[choice.source]+' · '+choice.target:error||result);
           } catch(e) {
             if(!current()) return;
             delete status.playback;

@@ -91,6 +91,8 @@ export function alerts(input, memory, now = Date.now()) {
     let issue, problem, confirmations = 2, sample = stamp(checkedAt);
     if (!fresh(checkedAt, tolerance)) {
       issue = 'stale'; problem = 'Status checks are overdue.'; sample = now;
+    } else if (id === 'kick' && slot.error && !target && s === 'No eligible stream') {
+      issue = 'empty'; problem = 'Discover found no live channel in your category or across Kick. StreamTurn will keep checking.';
     } else if (slot.error) {
       issue = 'error'; problem = 'Status check failed. Review the dashboard and your sign-in.';
     } else if (s === 'Confirmation required in browser') {

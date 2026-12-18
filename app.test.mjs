@@ -175,3 +175,37 @@ test('Monitoring uses distinct live channels and skips disabled slots and their 
   assert.deepEqual(selected,[['twitch-1','test_a'],['twitch-2','test_b']]);
   assert.equal(engine.snapshot().slots[2].managed,false);
 });
+
+test('Kick reports exhausted Discover to the monitor and clears the error on recovery',async t=>{
+  const prefs=settings(defaults());
+  prefs.slots[2].fallback='Example Game';
+  let streams=[];
+  const accounts={status:()=>({pending:null}),clients:()=>({
+    kick:{async live(){return [];},async discover(category){return category?[]:streams;}},
+  })};
+  const players={
+    async start(){this.phase='linked';},
+    externalNavigation(){},
+    async point(slot,target){return target?'Stream selected':'No eligible stream';},
+    async close(){this.phase='standby';},
+  };
+  const engine=new Engine({dir:sandbox(t),prefs,accounts,players});
+  t.after(()=>engine.stop());
+  await engine.start(true);
+  await engine.cycle();
+  const failed=engine.snapshot().slots[2];
+  assert.equal(failed.state,'No eligible stream');
+  assert.match(failed.error,/Kick found no available streams/);
+  assert.equal(failed.target,null);
+  assert.ok(failed.checkedAt);
+  await engine.cycle();
+  assert.equal(engine.snapshot().slots[2].error,failed.error);
+  assert.equal(engine.snapshot().events.filter(e=>e.message===failed.error).length,1);
+  streams=['elsewhere'];
+  await engine.cycle();
+  const recovered=engine.snapshot().slots[2];
+  assert.equal(recovered.error,null);
+  assert.equal(recovered.source,'open');
+  assert.equal(recovered.target,'elsewhere');
+  assert.equal(recovered.state,'Stream selected');
+});

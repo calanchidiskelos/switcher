@@ -51,11 +51,23 @@ Create an application in [Kick developer settings](https://kick.com/settings/dev
 | Order | Twitch | Kick |
 | --- | --- | --- |
 | 1 | First available channel on this slot's priority list | First live channel on the priority list |
-| 2 | With Discover enabled, a stream offering a missing Twitch Gaming badge or emote for watch time | With Discover enabled, a stream with active Drops in the selected category |
-| 3 | An available channel from the other enabled Twitch list | Wait for the next check |
-| 4 | With Discover enabled, a random live stream that may have no Drops | |
+| 2 | With Discover enabled, a stream offering a missing Twitch Gaming badge or emote for watch time | With Discover enabled, a stream in your category with an unclaimed watch-time Drop |
+| 3 | An available channel from the other enabled Twitch list | Another live stream in your category, even without Drops |
+| 4 | With Discover enabled, a random live stream that may have no Drops | A live stream from any category on Kick |
 
 The Twitch slots avoid playing the same channel. Turn off **Discover streams** to use lists only. The default check interval is 60 seconds. In random Twitch Discover, a confirmed player error #3 or exhausted recovery attempts pause that channel for both slots for one hour.
+
+### Kick Discover
+
+StreamTurn checks the category you entered and your signed-in [Kick campaigns](https://kick.com/drops/campaigns). It gives priority to watch-time Drops it can verify as unclaimed. It reads English and Italian campaign labels and leaves all claims to you. If a Drop is already claimed or its status is unclear, the channel can still play as a regular stream. The dashboard shows **Category** for this selection and **Random Discover** for a stream from the wider directory.
+
+If both searches come up empty, StreamTurn shows an error and tries again on the next check. The optional [n8n monitor](extras/README.md) reports a persistent failure after two separate checks.
+
+### Video quality
+
+StreamTurn prefers **360p** for each Twitch and Kick stream to reduce bandwidth and processing load. It checks again after a channel change and leaves a video already playing at 360p alone. If 360p is missing, it tries the closest lower resolution, then the lowest available if every option is higher.
+
+**Video quality** shows the actual video height during playback. A dash means no reading is available. If a player hides its controls or changes its menu, the current quality may stay in use. The setting applies to streams managed by StreamTurn. The platform may remember your selection in Chrome.
 
 ### Twitch Gaming badges and emotes
 

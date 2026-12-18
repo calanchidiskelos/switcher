@@ -39,7 +39,21 @@ export function makeSlot(spec) {
 
 // One live status check per platform covers all active slots.
 export function batch(slots, clients) {
-  const queries = new Map(), categories = new Map();
+  const queries = new Map(), categories = new Map(), streams = new Map();
+  // A single category lookup serves both Drop checks and ordinary playback.
+  function pool(platform,category) {
+    const key=platform+'|'+category;
+    if(!streams.has(key)) streams.set(key,clients[platform].categories(category));
+    return streams.get(key);
+  }
+  async function discover(platform,category) {
+    const client=clients[platform];
+    if(!client.verify) return client.discover(category);
+    const names=await pool(platform,category);
+    if(!names.length) return [];
+    const eligible=new Set(await client.verify(category,names));
+    return names.filter(n=>eligible.has(n));
+  }
   let openPool;
   return {
     async live(platform) {
@@ -57,9 +71,12 @@ export function batch(slots, clients) {
       // Only the last Twitch fallback uses the full directory without game or Drop filters.
       return openPool??=clients.twitch.categories('');
     },
+    async openKick(category) {
+      return pool('kick',category);
+    },
     async discover(platform,category) {
       const key = platform+'|'+category;
-      if (!categories.has(key)) categories.set(key,clients[platform].discover(category));
+      if (!categories.has(key)) categories.set(key,discover(platform,category));
       return categories.get(key);
     }
   };
@@ -87,7 +104,7 @@ export async function select(slot, api, now=Date.now(), random=Math.random, occu
   if (spec.fallback!==null) {
     const pool = (await api.discover(spec.platform,spec.fallback)).filter(
       name=>validName(spec.platform,name) && allowed(name) && !spec.channels.includes(name));
-    if (status.source==='fallback' && online.has(status.target) && pool.includes(status.target))
+    if ((status.source==='fallback'||spec.platform==='kick') && online.has(status.target) && pool.includes(status.target))
       return {target:status.target,source:'fallback',live};
     const target = draw(pool,recent,now,random);
     if (target) return {target,source:'fallback',live};
@@ -118,7 +135,21 @@ export async function selectForSlot(slot, slots, api, badges, occupied, now=Date
     const live = await api.live('twitch');
     choice = {target:null,source:null,live:spec.channels.filter(n=>live.has(n))};
   }
-  if (choice.target || !twitch) return choice;
+  if (choice.target) return choice;
+  if (!twitch) {
+    if (spec.platform!=='kick'||spec.fallback===null||!api.openKick) return choice;
+    const allowed=n=>validName('kick',n) && !reserved.has(n) && !own.has(n) && !(slot.cooldown.get(n)>now);
+    const current=slot.status.target;
+    // Keep an eligible channel while its tier is still the best available.
+    for (const category of spec.fallback ? [spec.fallback,''] : ['']) {
+      const pool=(await api.openKick(category)).filter(allowed);
+      if (!pool.length) continue;
+      const target=pool.includes(current)?current:draw(pool,slot.recent,now,random);
+      return {...choice,target,source:category?'category':'open'};
+    }
+    // Exhausting Discover is different from waiting for a list with Discover off.
+    return {...choice,error:'Kick found no available streams in the selected category or across Kick. StreamTurn will retry.'};
+  }
 
   const online = await api.live('twitch');
   const busy = new Set(occupied);
