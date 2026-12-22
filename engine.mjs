@@ -43,7 +43,8 @@ export class Engine {
       browserState:this.demo?(linked?'linked':'standby'):this.players.phase,
       browserMessage:this.demo?'Preview mode. All stream activity is simulated.':this.players.message,
       panelOnly:this.players.panelOnly,gaming:this.gaming.status,
-      slots:this.slots.map(s=>({...s.status,enabled:s.spec.enabled,managed:this.active.includes(s)}))};
+      slots:this.slots.map(s=>({...s.status,enabled:s.spec.enabled,managed:this.active.includes(s),
+        confirmations:linked && s.spec.platform==='twitch'?this.blocked.recent(s):undefined}))};
   }
   update(input,rev) {
     if(rev!==this.revision) throw Error('Settings changed. Close and reopen the editor.');
@@ -93,7 +94,7 @@ export class Engine {
   reset() {
     this.generation++; this.running=false;
     clearTimeout(this.next); clearInterval(this.timer);
-    this.active=[]; this.gaming.reset();
+    this.active=[]; this.gaming.reset(); this.blocked.resetSession();
     for(const s of this.slots) s.status=makeSlot(s.spec).status;
     this.updatedAt=iso();
     this.record(null,'Monitoring stopped');
@@ -147,10 +148,14 @@ export class Engine {
             }
             const result=this.demo?(choice.target?'Preview':'No eligible stream'):await this.players.point(s,choice.target);
             if(!current()) return;
-            const keep=choice.target && choice.target===before.target && result==='Stream selected' && !before.error;
+            // Reopening the same channel in a new tab invalidates the old video sample.
+            const keep=choice.target && choice.target===before.target && result==='Stream selected' &&
+              !before.error && (before.state!=='Playing' || !!status.playback);
             if(!keep) delete status.playback;
             const error=!this.demo && result==='No eligible stream' ? choice.error??null : null;
             Object.assign(status,choice,{state:keep?before.state:result,error});
+            const outcome=this.blocked.settle(s);
+            if(outcome) this.record(s,outcome);
             if(before.target!==choice.target || before.source!==choice.source || before.error!==error || !before.checkedAt)
               this.record(s,choice.target?suffix[choice.source]+' · '+choice.target:error||result);
           } catch(e) {
@@ -180,14 +185,25 @@ export class Engine {
       if(s.scanning||s.checking||s.status.error||!s.status.target) continue;
       s.checking=true;
       const {status,spec}=s, target=status.target;
+      const current=()=>this.running && this.generation===generation && !s.scanning &&
+        s.spec===spec && s.status===status && status.target===target && !status.error;
       try {
         const state=await this.players.inspect(s);
-        if(s.scanning||s.spec!==spec||this.generation!==generation||status.target!==target||state===status.state) continue;
-        status.state=state;
-        if(this.blocked.pause(s,state)) this.record(s,state+' · '+target+' skipped in random Discover for one hour');
-        else if(/limit reached|reloaded|Confirmation required|needs recovery/.test(state)) this.record(s,state);
+        if(!current()) continue;
+        if(state!==status.state) {
+          status.state=state;
+          if(this.blocked.pause(s,state)) {
+            if(state==='Confirmation required in browser') {
+              this.record(s,'Twitch content prompt · Skipping '+target+' for one hour. Looking for another stream.');
+              this.schedule(500);
+            } else this.record(s,state+' · '+target+' skipped in random Discover for one hour');
+          } else if(/limit reached|reloaded|Confirmation required|needs recovery/.test(state)) this.record(s,state);
+        }
+        // The first sample can still have zero measured seconds in the same state.
+        const outcome=this.blocked.settle(s);
+        if(outcome) this.record(s,outcome);
       } catch {
-        if(!s.scanning&&status.target===target) status.state='Checking playback';
+        if(current()) status.state='Checking playback';
       } finally {s.checking=false;}
     }
   }

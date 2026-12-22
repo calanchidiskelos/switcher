@@ -1,7 +1,8 @@
-// Embedded in the n8n Code node. Never forward URLs, channel names, site
-// messages or raw errors from the local service.
-export function alerts(input, memory, now = Date.now()) {
+// Embedded in the n8n Code node. Never forward URLs, site messages or raw
+// errors. Showing validated public channel names requires a separate opt-in.
+export function alerts(input, memory, now = Date.now(), includeChannels = false) {
   if (input?.demo === true) return '';
+  memory.confirmationsSince ??= now;
   const minute = 60_000;
   const messages = [];
   const issues = memory.issues;
@@ -68,7 +69,10 @@ export function alerts(input, memory, now = Date.now()) {
     const slot = input.slots.find(s => s?.id === id && s.platform === (id === 'kick' ? 'kick' : 'twitch'));
     if (input.armed !== false && slot?.enabled === true && slot.managed === true && slot.armed !== false)
       active.push(slot);
-    else delete issues[id];
+    else {
+      delete issues[id];
+      delete memory.switches?.[id];
+    }
   }
   const phase = input.browserState;
   const connecting = phase === 'connecting';
@@ -83,11 +87,77 @@ export function alerts(input, memory, now = Date.now()) {
   } else delete issues.browser;
   if (!watching) {
     for (const id of Object.keys(labels)) delete issues[id];
+    delete memory.switches;
     delete issues.inventory;
     return finish();
   }
+
+  // Only accept channel slugs from the selected target or a structured skip.
+  // Never use the activity log, lists, account data or arbitrary page text.
+  const twitchName = value => typeof value === 'string' && /^[a-z0-9_]{3,25}$/.test(value);
+  function channel(platform, value) {
+    const valid = platform === 'twitch' ? twitchName(value) : typeof value === 'string' && /^[a-z0-9_-]{1,25}$/.test(value);
+    if (!valid ||
+        /(?:token|secret|password|bearer|apikey|api_key|https?|www)/.test(value) ||
+        /^(?:login|logout|settings|drops|inventory|directory|search|videos|browse|dashboard|downloads|account|auth|api|signup|subscriptions|wallet|privacy|oauth|clips|following|categories|rewards|payments|register)$/.test(value)) return '';
+    return value;
+  }
+
+  // A skip and its replacement can both occur between two polls. Group
+  // consecutive skips and retain only the last timestamp and outcome.
+  function reportSwitch(slot, current, playing) {
+    const {id, target, playback} = slot;
+    const previous = memory.switches?.[id];
+    const events = (Array.isArray(slot.confirmations) ? slot.confirmations : []).filter(e =>
+      fresh(e?.at, 10 * minute) && stamp(e.at) <= now &&
+      twitchName(e.channel) && (e.outcome === 'searching' || e.outcome === 'empty' ||
+        (e.outcome === 'playing' && twitchName(e.replacement) && e.channel !== e.replacement)));
+    const skipping = events.some(e => e.channel === target);
+    const pending = events.filter(e => stamp(e.at) > (previous?.at ?? memory.confirmationsSince));
+    const latest = pending.at(-1);
+    if (!latest && (!previous || previous.outcome === 'playing' || now - previous.at > 60 * minute)) return skipping;
+    const at = latest ? stamp(latest.at) : previous.at;
+    const event = latest ?? events.find(e => stamp(e.at) === at);
+    let outcome = event?.outcome ?? previous.outcome;
+    // An empty search can be followed by verified playback even after the
+    // ten-minute event window closes. A selection alone proves nothing.
+    if (outcome !== 'playing' && !slot.error && fresh(slot.checkedAt, tolerance)) {
+      if (playing && twitchName(target) && !skipping && stamp(playback.checkedAt) > at) outcome = 'playing';
+      else if (!target && slot.state === 'No eligible stream') outcome = 'empty';
+    }
+    let text = '';
+    if (latest) {
+      if (outcome === 'searching' && now - stamp(pending[0].at) < 3 * minute) return skipping;
+      const names = includeChannels === true ?
+        [...new Set(pending.map(e => channel('twitch',e.channel)).filter(Boolean))] : [];
+      const skipped = names.slice(0,5).join(', ') + (names.length > 5 ? ' and ' + (names.length - 5) + ' more' : '');
+      text = 'Twitch requested content confirmation. StreamTurn skipped ' +
+        (skipped || (pending.length === 1 ? 'the channel' : pending.length + ' channels')) + ' for one hour. ';
+    } else if (outcome === previous.outcome || outcome === 'searching') return skipping;
+    if (outcome === 'playing') {
+      const next = event?.outcome === 'playing' ? channel('twitch',event.replacement) : current;
+      text += 'Playback resumed' + (includeChannels === true && next ? ' on ' + next : '') + '.';
+    } else if (outcome === 'empty') {
+      text += 'No other eligible stream is available yet.';
+    } else {
+      text += 'Still looking for another stream.';
+    }
+    memory.switches ??= {};
+    memory.switches[id] = {at, outcome};
+    messages.push(labels[id] + ' · ' + text);
+    if (fresh(slot.checkedAt, tolerance) &&
+        (playing || (!target && slot.state === 'No eligible stream' && !slot.error))) delete issues[id];
+    return skipping;
+  }
+
   for (const slot of active) {
-    const {id, state:s, target, checkedAt} = slot;
+    const {id, state:s, target, checkedAt, platform, source, playback} = slot;
+    const selected = ['priority','fallback','open',platform === 'kick' ? 'category' : 'shared'].includes(source);
+    const current = selected && fresh(checkedAt, tolerance) ? channel(platform,target) : '';
+    const name = includeChannels === true && current;
+    const playing = s === 'Playing' && target && !slot.error && Number.isFinite(playback?.seconds) &&
+      playback.seconds >= 1 && fresh(playback.checkedAt, tolerance) && stamp(playback.checkedAt) <= now;
+    const skipping = platform === 'twitch' && reportSwitch(slot,current,playing);
     let issue, problem, confirmations = 2, sample = stamp(checkedAt);
     if (!fresh(checkedAt, tolerance)) {
       issue = 'stale'; problem = 'Status checks are overdue.'; sample = now;
@@ -95,7 +165,7 @@ export function alerts(input, memory, now = Date.now()) {
       issue = 'empty'; problem = 'Discover found no live channel in your category or across Kick. StreamTurn will keep checking.';
     } else if (slot.error) {
       issue = 'error'; problem = 'Status check failed. Review the dashboard and your sign-in.';
-    } else if (s === 'Confirmation required in browser') {
+    } else if (s === 'Confirmation required in browser' && !skipping) {
       issue = 'gate'; problem = 'Chrome needs your confirmation.'; confirmations = 1;
     } else if (s === 'Player stalled, retry limit reached') {
       issue = 'limit'; problem = 'The player is still stalled after repeated attempts.'; confirmations = 1;
@@ -107,9 +177,10 @@ export function alerts(input, memory, now = Date.now()) {
         'Checking player','Starting video','Twitch error #3'].includes(s)) {
       issue = 'stalled'; problem = 'Playback has not resumed. Check the player.'; confirmations = 4;
     }
-    const healthy = s === 'Playing' || (!target && s === 'No eligible stream');
-    check(id, issue || (healthy ? false : null), labels[id] + ' · ' + problem,
-      labels[id] + ' · Status checks have returned to normal.', confirmations, sample);
+    const healthy = playing || (!target && s === 'No eligible stream');
+    const reason = playing && name ? ' Playing on ' + name + '.' : '';
+    check(id, issue || (healthy ? false : null), labels[id] + (name ? ' · ' + name : '') + ' · ' + problem,
+      labels[id] + ' · Status checks have returned to normal.' + reason, confirmations, sample);
   }
   if (!active.some(s => s.platform === 'twitch')) {
     delete issues.inventory;

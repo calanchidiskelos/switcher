@@ -176,6 +176,101 @@ test('Monitoring uses distinct live channels and skips disabled slots and their 
   assert.equal(engine.snapshot().slots[2].managed,false);
 });
 
+async function twitchSession(t,channels) {
+  const prefs=settings(defaults());
+  Object.assign(prefs.slots[0],{channels,fallback:null});
+  prefs.slots[1].enabled=false;
+  const accounts={status:()=>({pending:null}),clients:() => ({
+    twitch:{async live(names){return names;}},
+  })};
+  const players={
+    async start(){this.phase='linked';},
+    externalNavigation(){},
+    async point(slot,target){return target?'Stream selected':'No eligible stream';},
+    async inspect(){return 'Confirmation required in browser';},
+    async close(){this.phase='standby';},
+  };
+  const engine=new Engine({dir:sandbox(t),prefs,accounts,players});
+  t.after(()=>engine.stop());
+  await engine.start(false);
+  await engine.cycle();
+  return engine;
+}
+
+test('A Twitch prompt triggers a fast rescan and the monitor waits for measured playback',async t=>{
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const engine=await twitchSession(t,['first_demo','second_demo']);
+  const status=()=>engine.snapshot().slots[0];
+  const delays=[];
+  const schedule=engine.schedule.bind(engine);
+  engine.schedule=ms=>{delays.push(ms);schedule(ms);};
+  assert.equal(status().target,'first_demo');
+  await engine.inspect();
+  await engine.inspect();
+  assert.deepEqual(delays,[500]);
+  assert.equal(status().confirmations.length,1);
+  assert.equal(status().confirmations[0].channel,'first_demo');
+  await engine.cycle();
+  assert.equal(status().target,'second_demo');
+  assert.equal(status().confirmations[0].outcome,'searching');
+  let seconds=0;
+  now+=10000;
+  const checkedAt=new Date(now).toISOString();
+  engine.players.inspect=async s=>{s.status.playback={seconds,checkedAt};return 'Playing';};
+  await engine.inspect();
+  assert.equal(status().confirmations[0].outcome,'searching');
+  seconds=10;
+  await engine.inspect();
+  await engine.inspect();
+  assert.equal(status().confirmations[0].outcome,'playing');
+  assert.equal(status().confirmations[0].replacement,'second_demo');
+  assert.equal(engine.log.filter(e=>e.message.includes('Playback resumed')).length,1);
+  await engine.stop();
+  assert.equal(status().confirmations,undefined);
+  await engine.start(false);
+  await engine.cycle();
+  assert.deepEqual(status().confirmations,[]);
+  assert.equal(status().target,'second_demo');
+});
+
+test('Opening the same target in a fresh tab clears the previous live state',async t=>{
+  const engine=await twitchSession(t,['only_demo']);
+  const [slot]=engine.slots;
+  Object.assign(slot.status,{state:'Playing',playback:{seconds:15,checkedAt:new Date().toISOString()}});
+  engine.players.point=async s=>{delete s.status.playback;return 'Stream selected';};
+  await engine.cycle();
+  assert.equal(slot.status.target,'only_demo');
+  assert.equal(slot.status.state,'Stream selected');
+  assert.equal(slot.status.playback,undefined);
+});
+
+test('Lists only mode reports an empty search without claiming recovery',async t=>{
+  const engine=await twitchSession(t,['only_demo']);
+  await engine.inspect();
+  await engine.cycle();
+  const [slot]=engine.snapshot().slots;
+  assert.equal(slot.target,null);
+  assert.equal(slot.state,'No eligible stream');
+  assert.equal(slot.confirmations[0].outcome,'empty');
+  assert.equal(slot.confirmations[0].replacement,null);
+  assert.equal(engine.log.some(e=>e.message.includes('Playback resumed')),false);
+});
+
+test('A late prompt from a stopped session cannot pause a channel in a new session',async t=>{
+  const engine=await twitchSession(t,['only_demo']);
+  const pending=Promise.withResolvers();
+  engine.players.inspect=()=>pending.promise;
+  const inspection=engine.inspect();
+  await engine.stop();
+  await engine.start(false);
+  await engine.cycle();
+  pending.resolve('Confirmation required in browser');
+  await inspection;
+  assert.deepEqual(engine.snapshot().slots[0].confirmations,[]);
+  assert.equal(engine.slots[0].confirmationPauses.size,0);
+});
+
 test('Kick reports exhausted Discover to the monitor and clears the error on recovery',async t=>{
   const prefs=settings(defaults());
   prefs.slots[2].fallback='Example Game';

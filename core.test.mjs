@@ -182,6 +182,7 @@ test('Kick checks the list, unclaimed Drops, category, then all streams and reus
   assert.deepEqual(await check(),['ordinary','category']);
   assert.deepEqual(calls.splice(0),['Example Game']);
   local.reverse();
+  live=['ordinary','reward'];
   assert.deepEqual(await check(),['ordinary','category']);
   eligible=['unknown','reward'];
   assert.deepEqual(await check(),['reward','fallback']);
@@ -204,6 +205,47 @@ test('Kick checks the list, unclaimed Drops, category, then all streams and reus
   const off=await selectForSlot(slot,slots,batch(slots,{kick:client}),null,new Set(),100);
   assert.deepEqual(off,{target:null,source:null,live:[]});
   assert.deepEqual(calls,[]);
+});
+
+test('A direct offline check overrides Kick Drops, category and global results',async()=>{
+  for(const [eligible,local,global,target,source] of [
+    [['ended','other'],['ended','other'],[],'other','fallback'],
+    [['ended'],['ended','other'],[],'other','category'],
+    [[],['ended','other'],[],'other','category'],
+    [[],['ended'],['ended','other'],'other','open'],
+    [['ended'],['ended'],['ended'],null,null],
+  ]) {
+    const slots=slotsOf({...kick,channels:[],fallback:'Example Game'}), [slot]=slots;
+    Object.assign(slot.status,{target:'ended',source:'category'});
+    const calls=[];
+    const api=batch(slots,{kick:{
+      live:async names=>{calls.push(names);return [];},
+      categories:async category=>category?local:global,
+      verify:async()=>eligible,
+    }});
+    const result=await selectForSlot(slot,slots,api,null,new Set(),100,()=>0);
+    assert.deepEqual([result.target,result.source],[target,source]);
+    assert.deepEqual(calls,[['ended']]);
+    if(!target) assert.match(result.error,/Kick/);
+  }
+});
+
+test('Kick rechecks stale directory entries and accepts them once live again',async()=>{
+  const slots=slotsOf({...kick,channels:[],fallback:'Example Game'}), [slot]=slots;
+  Object.assign(slot.status,{target:'ended',source:'fallback'});
+  const check=async online=>{
+    const api=batch(slots,{kick:{
+      live:async names=>names.filter(name=>online.includes(name)),
+      categories:async()=>['ended','other'],
+      verify:async()=>['ended'],
+    }});
+    const result=await selectForSlot(slot,slots,api,null,new Set(),100,()=>0);
+    Object.assign(slot.status,result);
+    return [result.target,result.source];
+  };
+  assert.deepEqual(await check([]),['other','category']);
+  assert.deepEqual(await check(['other']),['other','category']);
+  assert.deepEqual(await check(['other','ended']),['ended','fallback']);
 });
 
 test('Kick does not mask a category API failure with a global search',async()=>{

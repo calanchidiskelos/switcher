@@ -59,9 +59,11 @@ export function batch(slots, clients) {
     async live(platform) {
       if (!queries.has(platform)) {
         const names = new Set();
-        for (const {spec,status} of slots) if (spec.enabled!==false && spec.platform===platform) {
+        for (const {spec,status,kickOffline} of slots) if (spec.enabled!==false && spec.platform===platform) {
           for (const name of spec.channels) names.add(name);
           if (status.target) names.add(status.target);
+          if (platform==='kick' && spec.fallback!==null)
+            for (const name of kickOffline??[]) names.add(name);
         }
         queries.set(platform, names.size ? clients[platform].live([...names]) : Promise.resolve([]));
       }
@@ -91,6 +93,10 @@ function draw(pool,recent,now,random) {
   if (recent.size>50) recent.delete(recent.keys().next().value);
   return target;
 }
+// Raid cooldowns apply to one slot. A Twitch content gate affects both slots.
+export function channelPaused(slot,name,now) {
+  return slot.cooldown.get(name)>now || slot.confirmationPauses?.get(name)>now;
+}
 export async function select(slot, api, now=Date.now(), random=Math.random, occupied=new Set()) {
   const {spec,status,recent,cooldown} = slot;
   if (spec.enabled===false) return {target:null,source:null,live:[]};
@@ -98,13 +104,36 @@ export async function select(slot, api, now=Date.now(), random=Math.random, occu
   for (const [k,v] of recent) if (now-v>=86400000) recent.delete(k);
   const online = await api.live(spec.platform);
   const live = spec.channels.filter(name=>online.has(name));
-  const allowed = name=>!cooldown.has(name) && !occupied.has(name);
+  const allowed = name=>!channelPaused(slot,name,now) && !occupied.has(name);
   const preferred = live.find(allowed);
+  const kick=spec.platform==='kick';
   if (preferred) return {target:preferred,source:'priority',live};
   if (spec.fallback!==null) {
-    const pool = (await api.discover(spec.platform,spec.fallback)).filter(
-      name=>validName(spec.platform,name) && allowed(name) && !spec.channels.includes(name));
-    if ((status.source==='fallback'||spec.platform==='kick') && online.has(status.target) && pool.includes(status.target))
+    // Kick's directory can lag behind its live check. Recheck stale entries
+    // in the next batch for as long as the directory keeps returning them.
+    const stale=new Set();
+    const candidate=name=>{
+      if (!validName(spec.platform,name) || !allowed(name) || spec.channels.includes(name)) return false;
+      if (kick && (name===status.target || slot.kickOffline?.has(name)) && !online.has(name)) {
+        stale.add(name);
+        return false;
+      }
+      return true;
+    };
+    const pool = (await api.discover(spec.platform,spec.fallback)).filter(candidate);
+    if (kick && !pool.length && api.openKick) {
+      for (const category of spec.fallback ? [spec.fallback,''] : ['']) {
+        const names=(await api.openKick(category)).filter(candidate);
+        if (!names.length) continue;
+        slot.kickOffline=stale;
+        const target=names.includes(status.target)?status.target:draw(names,recent,now,random);
+        return {target,source:category?'category':'open',live};
+      }
+      slot.kickOffline=stale;
+      return {target:null,source:null,live,error:'Kick found no available streams in the selected category or across Kick. StreamTurn will retry.'};
+    }
+    if (kick) slot.kickOffline=stale;
+    if ((status.source==='fallback'||kick) && online.has(status.target) && pool.includes(status.target))
       return {target:status.target,source:'fallback',live};
     const target = draw(pool,recent,now,random);
     if (target) return {target,source:'fallback',live};
@@ -135,39 +164,25 @@ export async function selectForSlot(slot, slots, api, badges, occupied, now=Date
     const live = await api.live('twitch');
     choice = {target:null,source:null,live:spec.channels.filter(n=>live.has(n))};
   }
-  if (choice.target) return choice;
-  if (!twitch) {
-    if (spec.platform!=='kick'||spec.fallback===null||!api.openKick) return choice;
-    const allowed=n=>validName('kick',n) && !reserved.has(n) && !own.has(n) && !(slot.cooldown.get(n)>now);
-    const current=slot.status.target;
-    // Keep an eligible channel while its tier is still the best available.
-    for (const category of spec.fallback ? [spec.fallback,''] : ['']) {
-      const pool=(await api.openKick(category)).filter(allowed);
-      if (!pool.length) continue;
-      const target=pool.includes(current)?current:draw(pool,slot.recent,now,random);
-      return {...choice,target,source:category?'category':'open'};
-    }
-    // Exhausting Discover is different from waiting for a list with Discover off.
-    return {...choice,error:'Kick found no available streams in the selected category or across Kick. StreamTurn will retry.'};
-  }
+  if (choice.target || !twitch) return choice;
 
   const online = await api.live('twitch');
   const busy = new Set(occupied);
   // Earlier slots have already chosen their streams. Reserve each later slot’s
   // first available priority before borrowing any other live channels.
   for (const next of group.slice(group.indexOf(slot)+1)) {
-    const first = next.spec.channels.find(n=>online.has(n) && !busy.has(n) && !(next.cooldown.get(n)>now));
+    const first = next.spec.channels.find(n=>online.has(n) && !busy.has(n) && !channelPaused(next,n,now));
     if (first) busy.add(first);
   }
   for (const peer of group) if (peer!==slot) {
     const free = peer.spec.channels.find(n=>online.has(n) && !busy.has(n) && !own.has(n) &&
-      !(slot.cooldown.get(n)>now) && !(peer.cooldown.get(n)>now));
+      !channelPaused(slot,n,now) && !channelPaused(peer,n,now));
     if (free) return {...choice,target:free,source:'shared'};
   }
   if (spec.fallback===null) return choice;
   // Keep a random stream while it remains live, even if it leaves the top 100.
   const allowed = n=>validName('twitch',n) && !reserved.has(n) && !own.has(n) &&
-    !(slot.cooldown.get(n)>now) && !(slot.openPauses?.get(n)>now);
+    !channelPaused(slot,n,now) && !(slot.openPauses?.get(n)>now);
   const current = slot.status.target;
   if (slot.status.source==='open' && online.has(current) && allowed(current))
     return {...choice,target:current,source:'open'};

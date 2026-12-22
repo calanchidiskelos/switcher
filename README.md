@@ -57,9 +57,17 @@ Create an application in [Kick developer settings](https://kick.com/settings/dev
 
 The Twitch slots avoid playing the same channel. Turn off **Discover streams** to use lists only. The default check interval is 60 seconds. In random Twitch Discover, a confirmed player error #3 or exhausted recovery attempts pause that channel for both slots for one hour.
 
+### Twitch content prompts
+
+If a visible Twitch content prompt blocks the video for 30 seconds, StreamTurn leaves the prompt unanswered and looks for another stream. Both Twitch slots skip the blocked channel for one hour, including after a restart. Your saved lists stay the same. A prompt over a video that keeps advancing does not trigger a switch.
+
+With Discover off, StreamTurn checks only your lists. If no other channel is eligible, the slot waits and tries again on the normal schedule. **Activity** records the skip and shows when playback actually resumes. Sign-in requests and Chrome access still need your attention.
+
 ### Kick Discover
 
 StreamTurn checks the category you entered and your signed-in [Kick campaigns](https://kick.com/drops/campaigns). It gives priority to watch-time Drops it can verify as unclaimed. It reads English and Italian campaign labels and leaves all claims to you. If a Drop is already claimed or its status is unclear, the channel can still play as a regular stream. The dashboard shows **Category** for this selection and **Random Discover** for a stream from the wider directory.
+
+Reaching 100% watch time alone does not confirm a claim. StreamTurn checks the claim label next to each reward. If a stream ends but still appears in the directory, a direct offline check takes priority. The stream can return once Kick reports it live again.
 
 If both searches come up empty, StreamTurn shows an error and tries again on the next check. The optional [n8n monitor](extras/README.md) reports a persistent failure after two separate checks.
 
@@ -84,6 +92,7 @@ Detection depends on the English or Italian labels Twitch displays. Ambiguous of
 - Configuration, OAuth tokens, Kick credentials and temporary Discover exclusions are stored **unencrypted** in `~/.local/share/streamturn/`. The directory is private to your user (700), with files restricted to the owner (600). Keep it out of version control and support attachments. **Forget** removes local credentials. Revoke the app on the platform if needed.
 - The hourly system check samples CPU, RAM and disk space. Cleanup only targets verified, stale StreamTurn configuration drafts older than seven days. It leaves browser storage alone.
 - The local `/status` endpoint includes activity and channel names. [Optional n8n and Telegram alerts](extras/README.md) require separate setup. From the extracted directory you can run `~/.local/opt/streamturn/runtime/bin/node extras/generate.mjs` to generate an inactive local monitor. No messaging credentials are included.
+- The monitor groups consecutive Twitch skips and reports whether playback resumed or no alternative was available. Alerts hide channel names by default. To use these rules with an existing monitor, [regenerate and replace the workflow](extras/README.md#upgrade-the-monitor).
 
 ## Maintenance and troubleshooting
 

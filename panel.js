@@ -88,11 +88,16 @@ function renderCard(slot,i){
   const {title,state,info,values,button}=cards[i], spec=data.settings.slots[i];
   const ready=data.accounts[slot.platform];
   const playing=slot.state==='Playing';
-  const failed=slot.error || /required|stalled|error #3|recovery/i.test(slot.state);
-  const label=!spec.enabled?'Off':!ready?'Not connected':!slot.managed?'Idle':failed?'Check needed':playing?'Live':slot.target?'Selected':'Waiting';
+  const lastSkip=slot.confirmations?.at(-1);
+  const switching=slot.state==='Confirmation required in browser' && lastSkip?.channel===slot.target &&
+    lastSkip?.outcome==='searching';
+  const empty=slot.state==='No eligible stream' && !slot.target && lastSkip?.outcome==='empty';
+  const failed=slot.error || (!switching && /required|stalled|error #3|recovery/i.test(slot.state));
+  const label=!spec.enabled?'Off':!ready?'Not connected':!slot.managed?'Idle':failed?'Check needed':
+    switching?'Switching':playing?'Live':slot.target?'Selected':'Waiting';
   flag(state,label,playing);
   if(failed)state.classList.add('bad');
-  const next=slot.target||(!spec.enabled?'Disabled':!spec.channels.length?'No channels yet':'Ready to start');
+  const next=slot.target||(!spec.enabled?'Disabled':empty?'Waiting for a stream':!spec.channels.length?'No channels yet':'Ready to start');
   if(title.textContent!==next){
     if(slot.target && !data.demo) {
       const link=document.createElement('a');
@@ -113,6 +118,8 @@ function renderCard(slot,i){
   const origin={priority:'Priority list',shared:'Other list',open:'Random Discover',category:'Category',fallback:'Drops'}[slot.source];
   info.textContent=slot.error || (!spec.enabled?'Enable this slot in settings.':!ready?'Connect '+(i===2?'Kick':'Twitch')+' to start.':
     !slot.managed?(!count && spec.fallback===null?'Add a channel to get started.':data.standby?'Ready for a session.':'Restart to apply slot changes.'):
+    switching?'Content prompt. Looking for another stream.':
+    empty?'No alternative yet. StreamTurn will check again.':
     playing?(origin||'Live')+' · '+duration(slot.playback?.seconds||0)+' played':slot.state);
   info.className=failed?'bad':'';
   button.disabled=data.busy;
@@ -216,7 +223,7 @@ function openEditor(i) {
   f.points.checked=item.points;f.declineCookies.checked=item.declineCookies;
   $('options').hidden=i===2;
   $('discover-description').textContent=i===2?'After your list, look for unclaimed watch-time Drops in this category, then try any live channel in the category. If none are available, search all of Kick. Turn off Discover to use your list only.':
-    'After your list, look for Twitch Gaming badges and emotes earned by watching, then try the other list and finally a random stream. Turn off Discover to use lists only.';
+    'After your list, look for Twitch Gaming badges and emotes earned by watching, then try the other list and finally a random stream. Turn off Discover to use lists only. Both slots skip channels blocked by a content prompt for one hour.';
   category();$('edit-error').textContent='';$('edit').showModal();f.channels.focus();
 }
 form.onsubmit=async e=>{

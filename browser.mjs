@@ -212,12 +212,14 @@ export class Players {
       }
       delete health.unavailable;
       // Require a visible content gate and 30 consecutive seconds of stalled playback.
-      // Leave confirmation to the viewer and keep the player in place.
+      // The media clock can advance even when Chrome reports incomplete played ranges.
       if(result.classification && !playback) {
         const prev=health.blocked;
-        if(!prev || prev.document!==result.document || now-prev.last>25000 || now<prev.last)
+        if(!prev || prev.document!==result.document || now-prev.last>25000 || now<prev.last ||
+          (Number.isFinite(result.time) && result.time!==prev.time))
           health.blocked={since:now,document:result.document};
         health.blocked.last=now;
+        health.blocked.time=result.time;
         health.since=now;
         return now-health.blocked.since>=30000?'Confirmation required in browser':'Checking playback';
       }

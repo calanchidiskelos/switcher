@@ -70,6 +70,27 @@ function campaignsText() {
   return main?.innerText?.slice(0,120000) || '';
 }
 
+// A 100% label only confirms watch time. Its claim must appear next to it,
+// never beyond another reward's name.
+function rewardsClaimed(states) {
+  const claimed=/^(?:riscattat[oa]|claimed|redeemed)$/;
+  const full=/^100(?:[.,]0+)?\s*%$/;
+  const pair=(a,b)=>(full.test(a)&&claimed.test(b))||(claimed.test(a)&&full.test(b));
+  let done=false;
+  for(let i=0;i<states.length;i++) {
+    const line=states[i];
+    if(pair(line,states[i+1])) {
+      done=true;
+      i++;
+      continue;
+    }
+    const parts=line.replace(/\s+%/g,'%').split(/\s*[·–—+-]\s*|\s+/);
+    if(claimed.test(line)||(parts.length===2&&pair(...parts))) done=true;
+    else if(/^(?:riscatta|claim|watch|guarda)\b|\d+\s*%/.test(line)) return false;
+  }
+  return done ? true : null;
+}
+
 function claimedKeys(text,campaigns) {
   const lines=text.split(/\r?\n/).map(clean).filter(Boolean);
   if(!lines.some(s=>/^(drop e ricompense|drops (?:&|and) rewards)$/.test(s))) return null;
@@ -94,11 +115,9 @@ function claimedKeys(text,campaigns) {
       last++;
     }
     if(last===lines.length || rewards.test(lines[last]) || range.test(lines[last]) || last<=first+1) continue;
-    const states=lines.slice(first+1,last);
-    const done=states.some(s=>/^(?:riscattat[oa]|claimed|redeemed)$/.test(s));
-    const unfinished=states.some(s=>/^(?:riscatta|claim|watch|guarda)\b|\d+\s*%/.test(s));
-    if(!done && !unfinished) continue;
-    if(done && !unfinished) claimed.add(row.key);
+    const done=rewardsClaimed(lines.slice(first+1,last));
+    if(done===null) continue;
+    if(done) claimed.add(row.key);
     seen.add(row.key);
   }
   return campaigns.every(c=>seen.has(c.key)) ? claimed : null;

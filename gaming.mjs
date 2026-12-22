@@ -1,7 +1,7 @@
 import {readGamingCampaigns} from './gaming-campaigns.mjs';
 import {readGamingInventory} from './gaming-inventory.mjs';
 import {twitchRewards} from './twitch-rewards.mjs';
-import {validName} from './core.mjs';
+import {channelPaused,validName} from './core.mjs';
 
 const norm = s=>String(s??'').normalize('NFKC').replace(/[\u200b\u200e\u200f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
 const minute=60000;
@@ -104,11 +104,12 @@ export class Gaming {
         if(++attempts>5 || !valid()) break;
         if(c.until && time()>c.until+59999) continue;
         const names=(await findChannels(c.game)).filter(n=>validName('twitch',n)&&!blocked.has(n)
-          && !slot.spec.channels.includes(n) && !(slot.cooldown.get(n)>time()));
+          && !slot.spec.channels.includes(n) && !channelPaused(slot,n,time()));
         if(!valid()) return [];
         const eligible=names.length ? await this.players.consult(page=>this.verify(page,c.game,names,c.href)) : [];
         if(!valid()) return [];
-        const confirmed=names.filter(name=>eligible.includes(name));
+        // The other slot may have encountered a content gate during verification.
+        const confirmed=names.filter(name=>eligible.includes(name) && !channelPaused(slot,name,time()));
         if(!confirmed.length) { this.later.set(retryKey(c),time()+3*minute); continue; }
         used.add(c.key);
         if(c.campaignKey) campaigns.add(c.campaignKey);

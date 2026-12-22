@@ -69,9 +69,43 @@ test('Only verified changes reach the last node, never a manual or test run',()=
   for(let i=0;i<20;i++) assert.deepEqual(run(),[]);
   assert.equal(row.latest,alert[0].json.text);
   sample.slots[0].state='Playing';
+  sample.slots[0].target='sample_channel';
+  sample.slots[0].playback={seconds:4,checkedAt:new Date().toISOString()};
   assert.match(run()[0].json.text,/normal/);
   assert.deepEqual(run(),[]);
   assert.throws(()=>run('production',true),/not confirmed/);
   row={entry:'monitor',snapshot:'corrupt'};
   assert.throws(()=>run());
+});
+
+test('Generated workflows respect the first poll and the separate channel name opt-in',()=>{
+  for (const includeChannels of [false,true]) {
+    const flow=makeWorkflow({chatId:'1',includeChannels});
+    const compare=new Function('$input','$','$execution','Date',flow.nodes[5].parameters.jsCode);
+    let now=Date.now(), row={};
+    class Clock extends Date { static now(){return now;} }
+    const sample={updatedAt:new Date(now).toISOString(),intervalSeconds:60,browserState:'linked',standby:false,
+      slots:[{id:'twitch-1',platform:'twitch',enabled:true,managed:true,state:'Playing',checkedAt:new Date(now).toISOString(),
+        target:'stream_b',source:'priority',confirmations:[]}]};
+    function run() {
+      const input={first:()=>({json:sample})};
+      const previous=()=>({all:()=>[{json:row}]});
+      const {json}=compare(input,previous,{mode:'production'},Clock)[0];
+      row={entry:'monitor',...json};
+      return row.text;
+    }
+    const event={at:new Date(now-1).toISOString(),channel:'stream_a',replacement:'stream_b',outcome:'playing'};
+    sample.slots[0].confirmations.push(event);
+    assert.equal(run(),'');
+    now+=60_000;
+    assert.equal(run(),'');
+    sample.slots[0].confirmations.push({...event,at:new Date(now).toISOString()});
+    now+=60_000;
+    const text=run();
+    assert.match(text,/Playback resumed/);
+    if (includeChannels) assert.match(text,/stream_a.*stream_b/);
+    else assert.doesNotMatch(text,/stream_a|stream_b/);
+    assert.doesNotMatch(row.snapshot,/stream_a|stream_b/);
+    assert.equal(run(),'');
+  }
 });

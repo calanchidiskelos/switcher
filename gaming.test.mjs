@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { config, makeSlot, select, batch, selectForSlot } from './core.mjs';
 import { Gaming, compareRewards } from './gaming.mjs';
+import { discoverPauses } from './discover-pauses.mjs';
 
 const start = Date.UTC(2026, 11, 13, 12);
 const minute = 60_000;
@@ -83,6 +84,36 @@ test('Random Twitch searches use distinct channels and keep live streams', async
   assert.deepEqual(calls.open,['']);
   state.online = ['second'];
   assert.deepEqual(await cycle(),['third','second']);
+});
+
+test('A gated Drop stream yields to a verified participant in the same campaign', async () => {
+  const {state,slots,cycle,calls,gaming}=fixture();
+  const pauses=discoverPauses(slots,null,()=>state.now);
+  state.list=[first];
+  state.channels.set(first.game,['channel_a','channel_b','unverified']);
+  assert.deepEqual(await cycle(),['channel_a',null]);
+  assert.equal(pauses.pause(slots[0],'Confirmation required in browser'),true);
+  state.online=['channel_a','channel_b'];
+  state.open=['channel_a','external'];
+  state.now+=minute;
+  assert.deepEqual(await cycle(),['channel_b','external']);
+  assert.deepEqual(calls.verify.at(-1).names,['channel_b','unverified']);
+  assert.equal(gaming.status.reward,first.reward);
+});
+
+test('A content gate in the other slot during verification frees the campaign choice',async()=>{
+  const {state,slots,cycle,gaming}=fixture();
+  const pauses=discoverPauses(slots,null,()=>state.now);
+  Object.assign(slots[1].status,{source:'open',target:'channel_a'});
+  state.list=[first,second];
+  state.open=['channel_a'];
+  const verify=gaming.verify;
+  gaming.verify=async(...args)=>{
+    if(args[1]===first.game) pauses.pause(slots[1],'Confirmation required in browser');
+    return verify(...args);
+  };
+  assert.deepEqual(await cycle(),['channel_b',null]);
+  assert.equal(gaming.status.reward,second.reward);
 });
 
 test('A random stream yields to the other list, then badges, then local priorities', async () => {

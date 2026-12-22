@@ -51,6 +51,26 @@ test('The Claimed tab and Claim button do not prove a claim',async()=>{
   }
 });
 
+test('Completed watch time requires a matching claim next to the percentage',async()=>{
+  for(const [text,marker,done] of [[italian,'Riscattato','Riscattata'],[english,'Claimed','Redeemed']]) {
+    const read=state=>readKickClaims(fixture(text.replace('SummerBadge\n'+marker,'SummerBadge\n'+state)),[summer]);
+    for(const state of ['100%\n'+marker,done+'\n100 %','100% · '+done,marker+' 100%'])
+      assert.deepEqual(await read(state),new Set([summer.key]),state);
+    for(const state of ['100%','100%\nClaim','100 %\nRiscatta','99%\n'+marker])
+      assert.deepEqual(await read(state),new Set(),state);
+  }
+});
+
+test('A claim on one reward does not remove priority for an unfinished reward',async()=>{
+  const first='100%\nRiscattato';
+  const read=(a,b)=>readKickClaims(fixture(header+'\n'+card.replace('Riscattato',
+    a+'\nDistintivo\nWinterK\n'+b)),[summer]);
+  for(const pending of ['30%','100%','Riscatta','Guarda 20 minuti'])
+    assert.deepEqual(await read(first,pending),new Set(),pending);
+  assert.deepEqual(await read(first,'Riscattato\n100%'),new Set([summer.key]));
+  assert.deepEqual(await read('Riscattato','100%'),new Set());
+});
+
 test('Claims remain tied to their own campaign cards',async()=>{
   const other={...summer,title:'Winter Drop',key:'winter'};
   const page=fixture([header,card.replace('Riscattato','Riscatta'),

@@ -88,7 +88,7 @@ test('A change of origin or channel prevents a click',async()=>{
   }
 });
 
-test('A content gate with no playback prompts after 30 seconds without clicks',async t=>{
+test('A visible content gate with no playback is detected after 30 seconds without clicks',async t=>{
   const tick=clock(t), f=fixture({gate:true,playing:false});
   for(let i=0;i<3;i++) {
     assert.notEqual(await f.inspect(),warning);
@@ -106,6 +106,21 @@ test('A content gate allows ongoing playback and receives no clicks',async t=>{
     if(i) assert.equal(state,'Playing');
     tick();
     f.video.currentTime+=10;
+  }
+  assert.deepEqual(f.clicks,[]);
+});
+
+test('An advancing video with incomplete played ranges is never skipped',async t=>{
+  const tick=clock(t), f=fixture({gate:true});
+  f.video.played.length=0;
+  for(let i=0;i<5;i++) {
+    f.video.currentTime+=10;
+    assert.notEqual(await f.inspect(),warning);
+    tick();
+  }
+  for(let i=1;i<=3;i++) {
+    assert.equal((await f.inspect())===warning,i===3);
+    tick();
   }
   assert.deepEqual(f.clicks,[]);
 });
