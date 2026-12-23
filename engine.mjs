@@ -58,6 +58,7 @@ export class Engine {
     for(const [i,s] of this.slots.entries()) {
       if(JSON.stringify(s.spec)===JSON.stringify(next.slots[i])) continue;
       s.spec=next.slots[i]; s.recent.clear(); s.cooldown.clear();
+      delete s.kickResumeTarget;
       this.record(s,'Settings saved');
     }
     if(this.running) this.schedule(150);
@@ -95,7 +96,10 @@ export class Engine {
     this.generation++; this.running=false;
     clearTimeout(this.next); clearInterval(this.timer);
     this.active=[]; this.gaming.reset(); this.blocked.resetSession();
-    for(const s of this.slots) s.status=makeSlot(s.spec).status;
+    for(const s of this.slots) {
+      s.status=makeSlot(s.spec).status;
+      delete s.kickResumeTarget;
+    }
     this.updatedAt=iso();
     this.record(null,'Monitoring stopped');
   }
@@ -164,6 +168,8 @@ export class Engine {
             status.error=safeError(e);status.state='Check failed';
             if(before.error!==status.error) this.record(s,status.error);
           } finally {
+            if(s.kickResumeTarget && s.status===status && (status.error || status.target!==s.kickResumeTarget))
+              delete s.kickResumeTarget;
             if(status.target) occupied.add(status.target);
             status.checkedAt=iso(); s.scanning=false;
           }
@@ -190,6 +196,7 @@ export class Engine {
       try {
         const state=await this.players.inspect(s);
         if(!current()) continue;
+        const kick=spec.platform==='kick' && this.players.panelOnly===true;
         if(state!==status.state) {
           status.state=state;
           if(this.blocked.pause(s,state)) {
@@ -197,9 +204,17 @@ export class Engine {
               this.record(s,'Twitch content prompt · Skipping '+target+' for one hour. Looking for another stream.');
               this.schedule(500);
             } else this.record(s,state+' · '+target+' skipped in random Discover for one hour');
-          } else if(/limit reached|reloaded|Confirmation required|needs recovery/.test(state)) this.record(s,state);
+          } else if(kick && state==='Kick resume requested') {
+            s.kickResumeTarget=target;
+            this.record(s,target+' · Paused for at least 60 seconds. Asked the player to resume.');
+          } else if(/limit reached|reloaded|Confirmation required|needs recovery/.test(state))
+            this.record(s,kick?target+' · '+state:state);
         }
         // The first sample can still have zero measured seconds in the same state.
+        if(kick && s.kickResumeTarget===target && state==='Playing' && status.playback?.seconds>=1) {
+          delete s.kickResumeTarget;
+          this.record(s,target+' · Playback resumed and verified.');
+        }
         const outcome=this.blocked.settle(s);
         if(outcome) this.record(s,outcome);
       } catch {

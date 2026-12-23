@@ -34,14 +34,17 @@ function fixture(players,platform='twitch',id='twitch-1') {
   const state={origin:1,start:0,url:'https://'+(platform==='twitch'?'www.twitch.tv':'kick.com')+'/demo_channel'};
   const video={currentTime:100,playbackRate:1,readyState:4,paused:false,seeking:false,
     played:{length:1,start:()=>state.start,end:()=>video.currentTime}};
-  const player={querySelector:s=>s==='video'?video:null};
-  const document={querySelector:s=>s===(platform==='twitch'?'[data-a-target="video-player"]':'#injected-channel-player')?player:null};
+  state.video=video;
+  const player={querySelector:s=>s==='video'?state.video:null,querySelectorAll:()=>state.videos||[state.video]};
+  const document={querySelector:s=>s===(platform==='twitch'?'[data-a-target="video-player"]':'#injected-channel-player')?player:null,
+    querySelectorAll:()=>state.confirm?[{getClientRects:()=>[{}],closest:()=>null}]:[]};
   const page={
     url:()=>state.url,isClosed:()=>!!state.closed,
     async evaluate(fn,params) {
       if(state.error) throw Error('Check unavailable');
+      if(params.retry) state.beforeRetry?.();
       return runInNewContext('('+fn.toString()+')(params)',{
-        params,document,location:new URL(state.url),performance:{timeOrigin:state.origin},
+        params,document,location:new URL(state.url),performance:{timeOrigin:state.origin},crypto:globalThis.crypto,
       });
     },
     async reload() { state.origin++; },
@@ -55,6 +58,146 @@ function clock(t) {
   t.mock.method(Date,'now',()=>now);
   return (seconds=10)=>{now+=seconds*1000;};
 }
+
+function paused(players,platform='kick') {
+  const item=fixture(players,platform,platform==='kick'?'kick':'twitch-1');
+  const {video,page,state,inspect,slot}=item;
+  // Chrome keeps the original page assignment even when slot settings change.
+  const owner={spec:{...slot.spec},id:'hidden-page'};
+  Object.assign(players,{phase:'linked',panelOnly:true,session:{hidden:true,owned:new Map([[page,owner]])}});
+  state.plays=0;
+  video.paused=true;
+  video.play=async()=>{state.plays++;};
+  const poll=async (advance,n)=>{
+    let status;
+    for(let i=0;i<n;i++) {advance();status=await inspect();}
+    return status;
+  };
+  return {...item,poll,owner};
+}
+
+test('Panel only requests Kick playback after 60 seconds and waits for measured progress',async t=>{
+  const advance=clock(t), {video,state,slot,inspect,poll}=paused(new Players());
+  video.play=async()=>{state.plays++;video.paused=false;};
+  assert.equal(await inspect(),'Paused');
+  await poll(advance,5);
+  advance(9);
+  assert.equal(await inspect(),'Paused');
+  assert.equal(state.plays,0);
+  advance(1);
+  assert.equal(await inspect(),'Kick resume requested');
+  assert.equal(state.plays,1);
+  assert.equal(slot.status.playback,undefined);
+  assert.equal(await poll(advance,1),'Checking playback');
+  video.currentTime+=10;
+  assert.equal(await poll(advance,1),'Playing');
+  assert.equal(slot.status.playback.seconds,10);
+  assert.equal(state.origin,1);
+});
+
+test('A persistent Kick pause triggers a reload after a second minute and shares the retry limit',async t=>{
+  const advance=clock(t), {video,state,inspect,poll}=paused(new Players());
+  video.play=async()=>{state.plays++;throw Error('Playback denied');};
+  await inspect();
+  assert.equal(await poll(advance,6),'Kick resume requested');
+  assert.equal(await poll(advance,5),'Paused');
+  assert.equal(await poll(advance,1),'Player reloaded');
+  assert.equal(state.origin,2);
+  assert.equal(await poll(advance,7),'Kick resume requested');
+  assert.equal(await poll(advance,6),'Player stalled, retry limit reached');
+  assert.equal(await poll(advance,3),'Player stalled, retry limit reached');
+  assert.equal(state.plays,2);
+  assert.equal(state.origin,2);
+  // The first play request was at 60 seconds. It expires at 960 seconds.
+  assert.equal(await poll(advance,67),'Player stalled, retry limit reached');
+  assert.equal(await poll(advance,1),'Player reloaded');
+  assert.equal(state.origin,3);
+});
+
+test('Twitch, visible tabs and pages outside the active Kick slot stay paused',async t=>{
+  const advance=clock(t);
+  for(const [platform,setup] of [
+    ['twitch',()=>{}],
+    ['kick',p=>{p.panelOnly=false;}],
+    ['kick',p=>{p.session.hidden=false;}],
+    ['kick',p=>{p.session.owned=undefined;}],
+    ['kick',p=>p.session.owned.clear()],
+    ['kick',(_,owner)=>{owner.spec.id='other';}],
+    ['kick',(_,owner)=>{owner.spec.platform='twitch';}],
+    ['kick',(_,owner)=>{owner.spec=undefined;}],
+  ]) {
+    const players=new Players(), {state,inspect,poll,owner}=paused(players,platform);
+    setup(players,owner);
+    await inspect();
+    assert.equal(await poll(advance,8),'Paused');
+    assert.equal(state.plays,0);
+    assert.equal(state.origin,1);
+  }
+});
+
+test('Kick requires continuous readings of the same paused video without errors or interruptions',async t=>{
+  const advance=clock(t);
+  for(const change of [
+    ({video})=>{video.currentTime++;},
+    ({state})=>{state.origin++;},
+    ({state,video})=>{state.video={...video};},
+    ({video})=>{video.currentSrc='blob:https://kick.com/other';},
+    ({video})=>{video.seeking=true;},
+    ({state,video})=>{state.videos=[video,{}];},
+    ({state})=>{state.confirm=true;},
+    ({state,slot})=>{state.url='https://kick.com/second';slot.status.target='second';},
+    ({slot})=>{slot.spec.enabled=false;},
+    ({slot})=>{slot.scanning=true;},
+    async ({state,inspect})=>{state.error=true;await assert.rejects(inspect());state.error=false;},
+    ()=>advance(20)
+  ]) {
+    const item=paused(new Players());
+    await item.inspect();
+    await item.poll(advance,5);
+    await change(item);
+    await item.poll(advance,1);
+    assert.equal(item.state.plays,0);
+  }
+});
+
+test('Kick rechecks the channel, video and site prompts immediately before resuming or reloading',async t=>{
+  const advance=clock(t);
+  for(const change of [
+    state=>{state.url='https://kick.com/second';},
+    state=>{state.url='https://example.net/demo_channel';},
+    state=>{state.origin++;},
+    state=>{state.video={...state.video};},
+    state=>{state.video.currentTime++;},
+    state=>{state.video.played={length:0};},
+    state=>{state.confirm=true;},
+  ]) {
+    const {state,inspect,poll}=paused(new Players());
+    await inspect();
+    state.beforeRetry=()=>change(state);
+    const result=await poll(advance,6);
+    assert.notEqual(result,'Kick resume requested');
+    assert.equal(state.plays,0);
+  }
+  const {state,inspect,poll}=paused(new Players());
+  await inspect();
+  assert.equal(await poll(advance,6),'Kick resume requested');
+  state.beforeRetry=()=>{state.confirm=true;};
+  assert.equal(await poll(advance,6),'Confirmation required in browser');
+  assert.equal(state.origin,1);
+});
+
+test('Losing the Kick page assignment during a check cancels playback recovery',async t=>{
+  const advance=clock(t), players=new Players();
+  const {state,inspect,poll}=paused(players);
+  await inspect();
+  await poll(advance,5);
+  advance();
+  const pending=inspect();
+  players.session.owned.clear();
+  await pending;
+  assert.equal(state.plays,0);
+  assert.equal(state.origin,1);
+});
 
 test('Two Twitch streams and one Kick stream track playback independently',async t=>{
   const advance=clock(t), players=new Players();

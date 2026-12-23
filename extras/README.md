@@ -18,11 +18,17 @@ Use a private n8n instance with Data Table support on the same Ubuntu host and n
 
 The first scheduled run initializes a local Data Table silently. In the n8n project, open the table named by the generator. Check that the cycle counter in `snapshot` increases. The `latest` and `recorded` columns retain the last alert and its UTC timestamp, including in Telegram mode. Restrict access to this project. The table persists after unpublishing.
 
-The monitor reports service and browser problems, persistent player issues, recoveries, high resource usage and changes in the positive count of missing Twitch Gaming badges. Disabled or unmanaged slots, ordinary stream changes and demo data do not generate slot alerts. The workflow saves state before delivery to avoid repeated messages. A failed Telegram delivery is not retried automatically. If n8n itself stops, it cannot issue alerts.
+The monitor reports service and browser problems, persistent player issues, recoveries, high resource usage and changes in the positive count of missing Twitch Gaming badges. Disabled or unmanaged slots, ordinary stream changes and demo data do not generate slot alerts. If n8n itself stops, it cannot issue alerts.
 
 When a Twitch content prompt blocks playback, StreamTurn skips that channel for one hour. The monitor groups consecutive skips and reports whether video resumed or no other eligible stream was available. If the search is still running after three minutes, the monitor reports that too. Selecting a replacement alone does not count as playback. The monitor ignores skips from before its first poll. StreamTurn keeps recent skip events in local status for ten minutes, so a longer monitoring outage can miss updates.
 
-When Kick Discover finds no live stream in the selected category or across Kick, two separate failed checks trigger one alert. The monitor reports recovery when playback resumes. An empty list with Discover off does not trigger a new alert.
+When Kick Discover finds no live stream in the selected category or across Kick, two separate failed checks trigger one alert. An empty list with Discover off does not trigger a new alert. Three separate checks of a paused video trigger a pause alert. In **Panel only**, StreamTurn can try to resume Kick before this threshold. The monitor waits for measured playback before reporting that a stream has resumed.
+
+## Telegram delivery and retries
+
+The Telegram workflow saves pending changes before it sends an alert. If Telegram does not confirm delivery, the monitor keeps checking StreamTurn and retries after 1, 2, 4 and 8 polling cycles, then every 15 cycles. Retries summarize the cause and whether the problem has cleared. With `--include-channels`, a summary can also name the affected channel and the channel now playing. Names are hidden by default.
+
+The workflow clears the pending delivery after a successful receipt. The table still retains the latest alert and its timestamp. A lost receipt can cause a repeat alert even when the original message reached your chat. Local-only workflows have no Telegram queue.
 
 ## Upgrade the monitor
 

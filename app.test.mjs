@@ -271,6 +271,70 @@ test('A late prompt from a stopped session cannot pause a channel in a new sessi
   assert.equal(engine.slots[0].confirmationPauses.size,0);
 });
 
+async function kickSession(t) {
+  const prefs=settings(defaults());
+  Object.assign(prefs.slots[2],{enabled:true,channels:['first_demo','second_demo'],fallback:null});
+  const players={
+    live:['first_demo'],state:'Kick resume requested',
+    async start(specs,panelOnly){this.phase='linked';this.panelOnly=panelOnly;},
+    externalNavigation(){},
+    async point(slot,target){return target?'Stream selected':'No eligible stream';},
+    async inspect(slot){
+      if(this.state==='Playing') slot.status.playback={seconds:this.seconds,checkedAt:new Date().toISOString()};
+      else delete slot.status.playback;
+      return this.state;
+    },
+    async close(){this.phase='standby';},
+  };
+  const accounts={status:()=>({pending:null}),clients:()=>({kick:{live:async()=>players.live}})};
+  const engine=new Engine({dir:sandbox(t),prefs,accounts,players});
+  t.after(()=>engine.stop());
+  await engine.start(true);
+  await engine.cycle();
+  return engine;
+}
+
+test('Kick logs a resume request once and waits for video progress on that channel',async t=>{
+  const engine=await kickSession(t);
+  const events=part=>engine.snapshot().events.filter(e=>e.slot==='Kick' && e.message.includes(part));
+  await engine.inspect();
+  await engine.inspect();
+  assert.equal(events('first_demo · Paused for at least 60 seconds').length,1);
+  assert.equal(engine.snapshot().slots[2].state,'Kick resume requested');
+  await engine.cycle();
+  engine.players.state='Player reloaded';
+  await engine.inspect();
+  assert.equal(events('first_demo · Player reloaded').length,1);
+  Object.assign(engine.players,{state:'Playing',seconds:0});
+  await engine.inspect();
+  assert.equal(events('Playback resumed').length,0);
+  engine.players.seconds=10;
+  await engine.inspect();
+  await engine.inspect();
+  assert.equal(events('first_demo · Playback resumed and verified.').length,1);
+});
+
+test('Kick discards a pending resume when the stream or session changes',async t=>{
+  const engine=await kickSession(t);
+  await engine.inspect();
+  engine.players.live=['second_demo'];
+  await engine.cycle();
+  assert.equal(engine.snapshot().slots[2].target,'second_demo');
+  engine.players.live=['first_demo'];
+  await engine.cycle();
+  Object.assign(engine.players,{state:'Playing',seconds:10});
+  await engine.inspect();
+  assert.equal(engine.log.some(e=>e.message.includes('Playback resumed')),false);
+  engine.players.state='Kick resume requested';
+  await engine.inspect();
+  await engine.stop();
+  await engine.start(true);
+  await engine.cycle();
+  engine.players.state='Playing';
+  await engine.inspect();
+  assert.equal(engine.log.some(e=>e.message.includes('Playback resumed')),false);
+});
+
 test('Kick reports exhausted Discover to the monitor and clears the error on recovery',async t=>{
   const prefs=settings(defaults());
   prefs.slots[2].fallback='Example Game';

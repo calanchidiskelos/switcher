@@ -1,6 +1,6 @@
 // Embedded in the n8n Code node. Never forward URLs, site messages or raw
 // errors. Showing validated public channel names requires a separate opt-in.
-export function alerts(input, memory, now = Date.now(), includeChannels = false) {
+export function alerts(input, memory, now = Date.now(), includeChannels = false, delivery = null) {
   if (input?.demo === true) return '';
   memory.confirmationsSince ??= now;
   const minute = 60_000;
@@ -10,16 +10,38 @@ export function alerts(input, memory, now = Date.now(), includeChannels = false)
   const fresh = (s, limit) => now - stamp(s) >= -minute && now - stamp(s) <= limit;
   const finish = () => [...new Set(messages)].join('\n\n').slice(0, 3500);
 
+  // Only accept channel slugs from the selected target or a structured skip.
+  // Never use the activity log, lists, account data or arbitrary page text.
+  const twitchName = value => typeof value === 'string' && /^[a-z0-9_]{3,25}$/.test(value);
+  function channel(platform, value) {
+    const valid = platform === 'twitch' ? twitchName(value) : typeof value === 'string' && /^[a-z0-9_-]{1,25}$/.test(value);
+    if (!valid ||
+        /(?:token|secret|password|bearer|apikey|api_key|https?|www)/.test(value) ||
+        /^(?:login|logout|settings|drops|inventory|directory|search|videos|browse|dashboard|downloads|account|auth|api|signup|subscriptions|wallet|privacy|oauth|clips|following|categories|rewards|payments|register)$/.test(value)) return '';
+    return value;
+  }
+  // A monitor reset is silent, whereas a verified recovery is a new alert.
+  // Pass only structured changes to the optional delivery queue.
+  if (delivery) delivery.channel = (platform,value) => includeChannels === true ? channel(platform,value) : '';
+  function report(key, message, event) {
+    messages.push(message);
+    if (delivery) delivery.changes[key] = event;
+  }
+  function forget(key) {
+    delete issues[key];
+    if (delivery) delivery.changes[key] = null;
+  }
+
   // An unknown sample never signals recovery. Count distinct samples of the
   // same problem before reporting a transient condition.
-  function check(key, issue, message, recovery, confirmations = 1, sample = now) {
+  function check(key, issue, message, recovery, confirmations = 1, sample = now, name = '') {
     const previous = issues[key];
     if (issue === null) {
       if (!previous?.active) delete issues[key];
       return;
     }
     if (!issue) {
-      if (previous?.active) messages.push(recovery);
+      if (previous?.active) report(key, recovery, {active:false, resumed:name});
       delete issues[key];
       return;
     }
@@ -28,7 +50,7 @@ export function alerts(input, memory, now = Date.now(), includeChannels = false)
     if (count < confirmations) issues[key] = { issue, count, sample };
     else {
       issues[key] = { active: true };
-      messages.push(message);
+      report(key, message, {active:true, cause:issue, name});
     }
   }
   const valid = input && !input.error && Array.isArray(input.slots) &&
@@ -70,7 +92,8 @@ export function alerts(input, memory, now = Date.now(), includeChannels = false)
     if (input.armed !== false && slot?.enabled === true && slot.managed === true && slot.armed !== false)
       active.push(slot);
     else {
-      delete issues[id];
+      forget(id);
+      if (id !== 'kick') forget('switch-' + id);
       delete memory.switches?.[id];
     }
   }
@@ -84,23 +107,16 @@ export function alerts(input, memory, now = Date.now(), includeChannels = false)
       connecting ? 'StreamTurn · Chrome is still connecting. Check the permission prompt.' :
         'StreamTurn · Chrome is disconnected. Check the dashboard.',
       'StreamTurn · Chrome is connected again.', connecting ? 3 : 1);
-  } else delete issues.browser;
+  } else forget('browser');
   if (!watching) {
-    for (const id of Object.keys(labels)) delete issues[id];
+    for (const id of Object.keys(labels)) {
+      forget(id);
+      if (id !== 'kick') forget('switch-' + id);
+    }
     delete memory.switches;
-    delete issues.inventory;
+    forget('inventory');
+    forget('remaining');
     return finish();
-  }
-
-  // Only accept channel slugs from the selected target or a structured skip.
-  // Never use the activity log, lists, account data or arbitrary page text.
-  const twitchName = value => typeof value === 'string' && /^[a-z0-9_]{3,25}$/.test(value);
-  function channel(platform, value) {
-    const valid = platform === 'twitch' ? twitchName(value) : typeof value === 'string' && /^[a-z0-9_-]{1,25}$/.test(value);
-    if (!valid ||
-        /(?:token|secret|password|bearer|apikey|api_key|https?|www)/.test(value) ||
-        /^(?:login|logout|settings|drops|inventory|directory|search|videos|browse|dashboard|downloads|account|auth|api|signup|subscriptions|wallet|privacy|oauth|clips|following|categories|rewards|payments|register)$/.test(value)) return '';
-    return value;
   }
 
   // A skip and its replacement can both occur between two polls. Group
@@ -125,18 +141,18 @@ export function alerts(input, memory, now = Date.now(), includeChannels = false)
       if (playing && twitchName(target) && !skipping && stamp(playback.checkedAt) > at) outcome = 'playing';
       else if (!target && slot.state === 'No eligible stream') outcome = 'empty';
     }
-    let text = '';
+    let text = '', names = [], next = '';
     if (latest) {
       if (outcome === 'searching' && now - stamp(pending[0].at) < 3 * minute) return skipping;
-      const names = includeChannels === true ?
+      names = includeChannels === true ?
         [...new Set(pending.map(e => channel('twitch',e.channel)).filter(Boolean))] : [];
       const skipped = names.slice(0,5).join(', ') + (names.length > 5 ? ' and ' + (names.length - 5) + ' more' : '');
       text = 'Twitch requested content confirmation. StreamTurn skipped ' +
         (skipped || (pending.length === 1 ? 'the channel' : pending.length + ' channels')) + ' for one hour. ';
     } else if (outcome === previous.outcome || outcome === 'searching') return skipping;
     if (outcome === 'playing') {
-      const next = event?.outcome === 'playing' ? channel('twitch',event.replacement) : current;
-      text += 'Playback resumed' + (includeChannels === true && next ? ' on ' + next : '') + '.';
+      if (includeChannels === true) next = event?.outcome === 'playing' ? channel('twitch',event.replacement) : current;
+      text += 'Playback resumed' + (next ? ' on ' + next : '') + '.';
     } else if (outcome === 'empty') {
       text += 'No other eligible stream is available yet.';
     } else {
@@ -144,9 +160,9 @@ export function alerts(input, memory, now = Date.now(), includeChannels = false)
     }
     memory.switches ??= {};
     memory.switches[id] = {at, outcome};
-    messages.push(labels[id] + ' · ' + text);
+    report('switch-' + id, labels[id] + ' · ' + text, {at, outcome, skipped:names.slice(0,5), replacement:next});
     if (fresh(slot.checkedAt, tolerance) &&
-        (playing || (!target && slot.state === 'No eligible stream' && !slot.error))) delete issues[id];
+        (playing || (!target && slot.state === 'No eligible stream' && !slot.error))) forget(id);
     return skipping;
   }
 
@@ -174,16 +190,17 @@ export function alerts(input, memory, now = Date.now(), includeChannels = false)
     } else if (target && s === 'Paused') {
       issue = 'paused'; problem = 'Playback is still paused.'; confirmations = 3;
     } else if (target && ['Waiting for player','Buffering','Checking playback',
-        'Checking player','Starting video','Twitch error #3'].includes(s)) {
+        'Checking player','Starting video','Twitch error #3','Kick resume requested'].includes(s)) {
       issue = 'stalled'; problem = 'Playback has not resumed. Check the player.'; confirmations = 4;
     }
     const healthy = playing || (!target && s === 'No eligible stream');
     const reason = playing && name ? ' Playing on ' + name + '.' : '';
     check(id, issue || (healthy ? false : null), labels[id] + (name ? ' · ' + name : '') + ' · ' + problem,
-      labels[id] + ' · Status checks have returned to normal.' + reason, confirmations, sample);
+      labels[id] + ' · Status checks have returned to normal.' + reason, confirmations, sample, name);
   }
   if (!active.some(s => s.platform === 'twitch')) {
-    delete issues.inventory;
+    forget('inventory');
+    forget('remaining');
     return finish();
   }
   const g = input.gaming;
@@ -197,7 +214,7 @@ export function alerts(input, memory, now = Date.now(), includeChannels = false)
   if (known) {
     if (g.remaining > 0 && g.remaining !== memory.remaining) {
       const missing = g.remaining === 1 ? '1 watch-time badge' : g.remaining + ' watch-time badges';
-      messages.push('Twitch Gaming · ' + missing + ' missing out of ' + g.total + ' in active campaigns.');
+      report('remaining', 'Twitch Gaming · ' + missing + ' missing out of ' + g.total + ' in active campaigns.', {});
     }
     memory.remaining = g.remaining;
   }

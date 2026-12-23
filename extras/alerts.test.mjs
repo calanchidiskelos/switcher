@@ -52,6 +52,20 @@ test('Persistent conditions count independent readings and recover only once',()
   assert.match(run({id:'kick',platform:'kick',state:'Player stalled, retry limit reached'}),/Kick .*stalled/);
 });
 
+test('A request to resume Kick does not resolve a pause until video advances',()=>{
+  const {run,timestamp}=fixture(true);
+  const kick={id:'kick',platform:'kick',source:'category',target:'sample-live',state:'Paused'};
+  assert.equal(run(kick),'');
+  assert.equal(run(kick),'');
+  assert.match(run(kick),/Kick · sample-live .*paused/);
+  assert.equal(run({...kick,state:'Kick resume requested'}),'');
+  assert.equal(run({...kick,state:'Checking playback'}),'');
+  assert.equal(run({...kick,state:'Playing',playback:{seconds:0,checkedAt:timestamp()}}),'');
+  assert.equal(run({...kick,state:'Playing',playback:{seconds:1,checkedAt:timestamp(-600_000)}}),'');
+  assert.match(run({...kick,state:'Playing'}),/normal.*Playing on sample-live/);
+  assert.equal(run({...kick,state:'Playing'}),'');
+});
+
 test('Kick Discover needs two separate empty searches, then sends one alert and one recovery',()=>{
   const {run,timestamp}=fixture();
   const empty={platform:'kick',id:'kick',state:'No eligible stream',target:null,error:'sample_channel'};

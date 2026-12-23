@@ -71,6 +71,12 @@ Reaching 100% watch time alone does not confirm a claim. StreamTurn checks the c
 
 If both searches come up empty, StreamTurn shows an error and tries again on the next check. The optional [n8n monitor](extras/README.md) reports a persistent failure after two separate checks.
 
+### Automatic recovery on Kick
+
+In **Panel only**, StreamTurn checks the player every ten seconds. If a Kick video was playing and stays paused for 60 seconds, StreamTurn asks it to resume. After another minute of the same pause, it can reload just that Kick page. The player gets up to three recovery attempts in 15 minutes on the same page and channel, including reloads.
+
+**Activity** records the request, then confirms recovery once the video clock advances. A site prompt still needs your attention. To pause a Kick stream yourself, use **Visible tabs**. Pauses on Twitch also stay under your control.
+
 ### Video quality
 
 StreamTurn prefers **360p** for each Twitch and Kick stream to reduce bandwidth and processing load. It checks again after a channel change and leaves a video already playing at 360p alone. If 360p is missing, it tries the closest lower resolution, then the lowest available if every option is higher.
@@ -92,7 +98,7 @@ Detection depends on the English or Italian labels Twitch displays. Ambiguous of
 - Configuration, OAuth tokens, Kick credentials and temporary Discover exclusions are stored **unencrypted** in `~/.local/share/streamturn/`. The directory is private to your user (700), with files restricted to the owner (600). Keep it out of version control and support attachments. **Forget** removes local credentials. Revoke the app on the platform if needed.
 - The hourly system check samples CPU, RAM and disk space. Cleanup only targets verified, stale StreamTurn configuration drafts older than seven days. It leaves browser storage alone.
 - The local `/status` endpoint includes activity and channel names. [Optional n8n and Telegram alerts](extras/README.md) require separate setup. From the extracted directory you can run `~/.local/opt/streamturn/runtime/bin/node extras/generate.mjs` to generate an inactive local monitor. No messaging credentials are included.
-- The monitor groups consecutive Twitch skips and reports whether playback resumed or no alternative was available. Alerts hide channel names by default. To use these rules with an existing monitor, [regenerate and replace the workflow](extras/README.md#upgrade-the-monitor).
+- The monitor groups consecutive Twitch skips and reports whether playback resumed or no alternative was available. If Telegram does not confirm delivery, the workflow retries with a summary of outstanding alerts and recoveries. It includes the cause of player issues and hides channel names by default. To include public names, add `--include-channels` when generating the workflow. For an existing monitor, [regenerate and replace the workflow](extras/README.md#upgrade-the-monitor).
 
 ## Maintenance and troubleshooting
 

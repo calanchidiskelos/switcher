@@ -94,7 +94,8 @@ function renderCard(slot,i){
   const empty=slot.state==='No eligible stream' && !slot.target && lastSkip?.outcome==='empty';
   const failed=slot.error || (!switching && /required|stalled|error #3|recovery/i.test(slot.state));
   const label=!spec.enabled?'Off':!ready?'Not connected':!slot.managed?'Idle':failed?'Check needed':
-    switching?'Switching':playing?'Live':slot.target?'Selected':'Waiting';
+    switching?'Switching':playing?'Live':slot.state==='Kick resume requested'?'Resuming':
+    slot.state==='Paused'?'Paused':slot.target?'Selected':'Waiting';
   flag(state,label,playing);
   if(failed)state.classList.add('bad');
   const next=slot.target||(!spec.enabled?'Disabled':empty?'Waiting for a stream':!spec.channels.length?'No channels yet':'Ready to start');
